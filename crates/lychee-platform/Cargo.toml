@@ -16,7 +16,7 @@ async-channel = "2"
 futures-lite = "2"
 # The tray icon (XEmbed and StatusNotifierItem). Both are already in the tree through Slint and
 # mpris-server, with these features.
-x11rb = { version = "0.13", features = ["randr"] }
+x11rb = { version = "0.13", features = ["randr", "shape"] }
 zbus = "5"
 # Raising the main window from the drop-down (xdg-activation), on winit's own Wayland connection.
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }

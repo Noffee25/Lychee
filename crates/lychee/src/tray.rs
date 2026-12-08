@@ -65,6 +65,7 @@ pub enum TrayCommand {
     Seek(f32),
     /// Bring the main window to the front, with an activation token on Wayland.
     OpenMain(Option<String>),
+    Quit,
     /// A tray has the icon (`true`), or there is no tray to show it in.
     Shown(bool),
 }
@@ -72,7 +73,7 @@ pub enum TrayCommand {
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 impl TrayCommand {
     /// The helper's words: `toggle-play`, `next`, `previous`, `seek 0.5`, `open-main [TOKEN]`,
-    /// `shown`, `no-tray`.
+    /// `quit`, `shown`, `no-tray`.
     pub fn parse(line: &str) -> Option<TrayCommand> {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         Some(match word {
@@ -81,6 +82,7 @@ impl TrayCommand {
             "previous" => TrayCommand::Previous,
             "seek" => TrayCommand::Seek(rest.trim().parse().ok()?),
             "open-main" => TrayCommand::OpenMain(Some(rest.trim()).filter(|t| !t.is_empty()).map(String::from)),
+            "quit" => TrayCommand::Quit,
             "shown" => TrayCommand::Shown(true),
             "no-tray" => TrayCommand::Shown(false),
             _ => return None,
@@ -94,6 +96,7 @@ impl TrayCommand {
             TrayCommand::Previous => "previous".into(),
             TrayCommand::Seek(f) => format!("seek {f}"),
             TrayCommand::OpenMain(token) => format!("open-main {}", token.as_deref().unwrap_or("")).trim_end().to_string(),
+            TrayCommand::Quit => "quit".into(),
             TrayCommand::Shown(true) => "shown".into(),
             TrayCommand::Shown(false) => "no-tray".into(),
         }
@@ -260,6 +263,15 @@ mod linux {
         }
         {
             let weak = popup.as_weak();
+            actions.on_quit(move || {
+                if let Some(popup) = weak.upgrade() {
+                    hide(&popup, false);
+                }
+                say(&TrayCommand::Quit.word());
+            });
+        }
+        {
+            let weak = popup.as_weak();
             popup.on_dismiss(move || {
                 if let Some(popup) = weak.upgrade() {
                     hide(&popup, false);
@@ -278,9 +290,17 @@ mod linux {
         {
             use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
             let weak = popup.as_weak();
+            // winit follows the focus with a move to where the pointer is, but Xwayland only knows
+            // that from the last time the pointer was over an X11 window: often the button clicked
+            // the last time, which would look hovered. The pointer is on the tray icon.
+            let skip_move = std::cell::Cell::new(false);
             popup.window().on_winit_window_event(move |_, event| {
                 match event {
-                    WindowEvent::Focused(true) => HELPER.with(|h| h.borrow_mut().focused = true),
+                    WindowEvent::Focused(true) => {
+                        HELPER.with(|h| h.borrow_mut().focused = true);
+                        skip_move.set(true);
+                    }
+                    WindowEvent::CursorMoved { .. } if skip_move.replace(false) => return EventResult::PreventDefault,
                     // winit also says "not focused" when the window maps, before the focus comes.
                     WindowEvent::Focused(false) if HELPER.with(|h| std::mem::take(&mut h.borrow_mut().focused)) => {
                         if let Some(popup) = weak.upgrade() {
@@ -617,6 +637,7 @@ mod tests {
             TrayCommand::Seek(0.25),
             TrayCommand::OpenMain(None),
             TrayCommand::OpenMain(Some("lychee-1-2_TIME3".into())),
+            TrayCommand::Quit,
             TrayCommand::Shown(true),
             TrayCommand::Shown(false),
         ] {

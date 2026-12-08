@@ -130,13 +130,20 @@ drop-down and lands on the icon closes it rather than opening it again (a 350 ms
 
 - **Linux.** An app can't place its windows on Wayland, so the icon and the drop-down live in a helper on X11
   (XWayland in a Wayland session): `lychee --tray`, fed the same JSON state lines as the mini player helper. It
-  answers with words (`toggle-play`, `next`, `previous`, `seek 0.42`, `open-main [TOKEN]`). If it quits after it
-  got going, the app starts it again (three times at most). The icon is an XEmbed icon on GNOME, whose
+  answers with words (`toggle-play`, `next`, `previous`, `seek 0.42`, `open-main [TOKEN]`, `quit`). If it quits
+  after it got going, the app starts it again (three times at most). The icon is an XEmbed icon on GNOME, whose
   AppIndicator extension hands a legacy icon the click itself and keeps its window where the icon is. Elsewhere it
   is a StatusNotifierItem (KDE, Xfce, wlroots bars), whose `Activate(x, y)` gives the click's position. GNOME
   calls `Activate` only on a double click, so the StatusNotifierItem is GNOME's fallback when the extension's
   legacy tray is off. The XEmbed icon docks again whenever the tray comes back (GNOME turns extensions off on
   the lock screen).
+- **The icon on GNOME.** GNOME Shell asks tray icons for a window without an alpha channel and fills in behind
+  one with the panel's colour, which made a black square around the icon. It can't take a 32-bit icon window:
+  the window it puts such an icon in can't be made, and the X error that follows ends GNOME Shell (and with it a
+  Wayland session). So the icon keeps the 24-bit window, and its outline (the pixels it covers at least half
+  of) is cut out of the tray's window with the X SHAPE extension; the compositor leaves out the rest. That is
+  only done when the tray belongs to the compositing manager. Other trays get the visual they ask for, or a
+  background blended with what they show behind the icon.
 - **Bringing back a Wayland window.** The expand button has to raise the main window, and on Wayland only a
   window that holds an xdg-activation token may take the focus. GNOME accepts an X11 startup id (a
   `_NET_STARTUP_INFO` "new:" message the helper sends) as such a token. The helper passes it up with
@@ -152,7 +159,8 @@ drop-down and lands on the icon closes it rather than opening it again (a 350 ms
   global event monitor reports clicks elsewhere while it is open.
 - **Closing to the tray.** Settings → Tray icon can hide the icon (`tray_icon`) or close to the tray
   (`close_to_tray`, only with the icon). Closing the main window then hides it (`CloseRequestResponse::HideWindow`)
-  and the music plays on; "Quit Lychee" in the command palette quits (⌘Q on a Mac). Every backend reports
+  and the music plays on; the drop-down's close button and "Quit Lychee" in the command palette quit (⌘Q on a
+  Mac). With unsaved tag edits the main window comes back to ask first. Every backend reports
   `TrayEvent::Shown` when a tray takes the icon or there is none (the Linux helper passes it on as `shown` or
   `no-tray`), and `App::closes_to_tray` only hides the window while a tray shows the icon. On GNOME without the
   AppIndicator extension, closing quits as usual and Settings says why the option is greyed out; the helper keeps

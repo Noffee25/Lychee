@@ -35,9 +35,10 @@
 - **Mini player (Ctrl+M, ⌘M on a Mac).** A compact bar that stays on top. On Wayland, which has no "always on top",
   it runs through XWayland so it can.
 - **Tray icon.** Lychee's icon sits in the top bar, the menu bar on a Mac or the notification area on Windows.
-  Click it and a small player drops down with the cover, the song, a seek bar and the playback buttons, plus a
-  button that brings back the full window. Settings can hide the icon, or close to the tray: closing the window
-  then keeps the music playing, and "Quit Lychee" in the command palette (⌘Q on a Mac) quits. GNOME shows tray
+  Click it and a small player drops down with the cover, the song, a seek bar and the playback buttons, plus
+  buttons that bring back the full window or quit Lychee. Settings can hide the icon, or close to the tray:
+  closing the window then keeps the music playing until you quit from the drop-down or with "Quit Lychee" in the
+  command palette (⌘Q on a Mac). GNOME shows tray
   icons only with the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)
   (Ubuntu ships it); KDE and most other desktops show them out of the box.
 - **Desktop integration.** MPRIS on Linux (media keys, GNOME/KDE media controls, `playerctl`), System Media Transport Controls on Windows, and Now Playing on macOS (media keys, Control Center). Drag and drop files to play them, or pass them on the command line. "Open with Lychee" while it's running plays the files in the open window instead of starting a second Lychee.

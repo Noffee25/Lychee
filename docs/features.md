@@ -167,13 +167,13 @@ Lychee is a local-library music player for Linux, Windows and macOS, written in 
   running window, which plays them (or opens them in the tag editor); a plain second launch brings it back
 - [x] **Tray icon** in GNOME's top bar (with the AppIndicator extension), KDE's system tray and other Linux panels,
   the macOS menu bar and the Windows notification area. A click drops down a small player under the icon (above
-  it for a bottom taskbar): cover, title, artist and album, a seek bar, previous / play / next, and a button back
-  to the full window. It closes on Esc, on a click elsewhere or on the icon again. Tested on GNOME (Wayland);
-  the Windows and macOS versions are type-checked but not yet run.
+  it for a bottom taskbar): cover, title, artist and album, a seek bar, previous / play / next, a button back to
+  the full window and one that quits Lychee. It closes on Esc, on a click elsewhere or on the icon again. Tested
+  on GNOME (Wayland); the Windows and macOS versions are type-checked but not yet run.
 - [x] Settings → Tray icon (Menu bar icon on a Mac): hide the icon, or close to the tray (closing the window keeps
-  Lychee playing until "Quit Lychee" in the command palette, or ⌘Q). Closing to the tray needs the icon: hiding
-  the icon turns it off and greys it out, and while no tray has the icon (GNOME without the AppIndicator
-  extension) closing quits as usual, so Lychee never disappears without a way back.
+  Lychee playing until you quit from the drop-down, with "Quit Lychee" in the command palette, or ⌘Q). Closing to
+  the tray needs the icon: hiding the icon turns it off and greys it out, and while no tray has the icon (GNOME
+  without the AppIndicator extension) closing quits as usual, so Lychee never disappears without a way back.
 - [ ] Desktop notifications on track change
 
 ### Last.fm

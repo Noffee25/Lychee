@@ -89,14 +89,23 @@ export component TrayWindow inherits Window {
                     overflow: elide;
                 }
             }
-            // Back to the full window.
+            // Back to the full window, and quit (closing the window may only send Lychee to the tray).
             VerticalLayout {
                 alignment: start;
-                IconButton {
-                    icon: Icons.expand;
-                    size: 28px;
-                    icon-size: 14px;
-                    clicked => { Actions.open-main(); }
+                HorizontalLayout {
+                    spacing: 2px;
+                    IconButton {
+                        icon: Icons.expand;
+                        size: 28px;
+                        icon-size: 14px;
+                        clicked => { Actions.open-main(); }
+                    }
+                    IconButton {
+                        icon: Icons.x;
+                        size: 28px;
+                        icon-size: 15px;
+                        clicked => { Actions.quit(); }
+                    }
                 }
             }
         }

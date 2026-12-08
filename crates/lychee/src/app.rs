@@ -131,6 +131,8 @@ pub enum Action {
     RaiseMain,
     /// From the tray's drop-down: back to the main window (with an activation token on Wayland).
     OpenMain(Option<String>),
+    /// From the tray's drop-down: quit Lychee.
+    Quit,
     /// The tray's drop-down should close (`true`: it lost the focus).
     #[cfg(any(windows, target_os = "macos"))]
     TrayDismiss(bool),
@@ -270,6 +272,7 @@ macro_rules! wire_actions {
         a.on_open_mini({ let d = d.clone(); move || d.dispatch(Action::OpenMini) });
         a.on_close_mini({ let d = d.clone(); move || d.dispatch(Action::CloseMini) });
         a.on_open_main({ let d = d.clone(); move || d.dispatch(Action::OpenMain(None)) });
+        a.on_quit({ let d = d.clone(); move || d.dispatch(Action::Quit) });
         a.on_start_window_drag({ let d = d.clone(); move || d.dispatch(Action::StartWindowDrag) });
         a.on_open_url({ let d = d.clone(); move |u| d.dispatch(Action::OpenUrl(u.into())) });
     }};
@@ -1139,6 +1142,7 @@ impl App {
                 self.close_mini();
                 self.raise_main(token);
             }
+            Action::Quit => self.quit(),
             #[cfg(any(windows, target_os = "macos"))]
             Action::TrayDismiss(lost_focus) => self.tray.hide(lost_focus),
             #[cfg(any(windows, target_os = "macos"))]
@@ -3730,12 +3734,15 @@ impl App {
         self.settings.tray_icon && self.settings.close_to_tray && self.tray.shown() == Some(true)
     }
 
-    /// Quit Lychee (the command palette's Quit). Unsaved tag edits: the editor asks first and
-    /// quits from there.
+    /// Quit Lychee (the command palette's Quit, the tray drop-down's close button). Unsaved tag
+    /// edits: the editor asks first and quits from there, in the main window, which comes back if
+    /// it was closed to the tray.
     fn quit(&mut self) {
         if self.request_close() {
             self.shutdown();
             let _ = slint::quit_event_loop();
+        } else {
+            self.handle(Action::OpenMain(None));
         }
     }
 
@@ -3759,6 +3766,7 @@ impl App {
                     TrayCommand::Previous => self.previous(),
                     TrayCommand::Seek(fraction) => self.handle(Action::Seek(fraction)),
                     TrayCommand::OpenMain(token) => self.handle(Action::OpenMain(token)),
+                    TrayCommand::Quit => self.quit(),
                     // Kept by the tray itself (`Tray::shown`).
                     TrayCommand::Shown(_) => {}
                 }

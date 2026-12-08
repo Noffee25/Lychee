@@ -180,6 +180,20 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     `Activate` on a single click, GNOME only on a double click, so there it's only the fallback for when the
     legacy tray is off. The XEmbed icon docks again when the tray comes back (the extension is turned off on the
     lock screen).
+  - **Never give GNOME Shell a 32-bit (ARGB) tray icon window.** It crashes GNOME Shell 50, and with it the
+    Wayland session.
+    - Its tray makes the window it embeds an icon in with the icon's visual but no colormap, which fails. Its next
+      request on that window raises an X error outside any trap, and GNOME Shell aborts.
+    - Its `_NET_SYSTEM_TRAY_VISUAL` check is inverted (`XMatchVisualInfo` returns non-zero on success), so it asks
+      for the 24-bit default visual. That keeps icons off the broken path.
+    - It fills in behind a 24-bit icon with the panel's colour (the AppIndicator extension passes it), which showed
+      as a black square on the owner's transparent top bar.
+    - `xembed.rs` cuts the icon's outline (alpha ≥ 50%, drawn opaque) out of the tray's window instead, with a
+      SHAPE bounding region (`cut_out`, re-applied on every draw). Only when the tray belongs to the compositing
+      manager, i.e. its window id shares the client bits with the `_NET_WM_CM_S0` owner's (`tray_is_compositor`).
+  - **winit follows `Focused(true)` with a `CursorMoved`** at the focus event's pointer position. On Xwayland
+    that is where the pointer last was over an X11 window, often the drop-down button clicked last time, so that
+    button opened hovered. The helper drops that one move (`skip_move`); real moves arrive as their own events.
   - **Slint makes windows early:** the native window exists, hidden, from the event loop's first pass, so a
     `set_position` before the first `show()` only moves it. Mutter then centres it when it maps, because there's
     no USPosition hint. `x11::Display::prepare_drop_down` runs before every map: USPosition, the position,
@@ -202,8 +216,10 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
       `App::closes_to_tray`: that also needs a tray that shows the icon. Backends report `TrayEvent::Shown(bool)`
       (the Linux helper says `shown` or `no-tray`), so on GNOME without the extension closing still quits, and
       `AppState.tray-missing` makes Settings say why. The GNOME helper then waits for an XEmbed tray.
-    - Linux and Windows have no quit shortcut (Ctrl Q is the side panel), so "Quit Lychee" is a Ctrl+K palette
-      command (`Command::Quit`). Tag edits stay pending while the window is in the tray.
+    - Linux and Windows have no quit shortcut (Ctrl Q is the side panel), so the drop-down has a close button
+      (`Actions.quit`, the helper's `quit`) and "Quit Lychee" is a Ctrl+K palette command (`Command::Quit`). Both go
+      through `App::quit`. Tag edits stay pending while the window is in the tray; with unsaved ones `quit` brings
+      the main window back with the editor's prompt.
   - **Windows and macOS** run the icon and the drop-down in-process (`Action::TrayDismiss`, `MainFocused`).
     - Windows: `Shell_NotifyIconW` on its own thread, version 4 callbacks, `Shell_NotifyIconGetRect`, the monitor's
       work area and DPI; `TaskbarCreated` re-adds the icon. The drop-down skips the taskbar and asks for Windows
@@ -422,7 +438,11 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     `has_focus()`, `minimized`), and `Shell.WindowTracker.get_default().get_startup_sequences()` for
     activation tokens.
   - Gotchas:
-    - A fresh shell starts in the Activities overview: run `Main.overview.hide()` first.
+    - A fresh shell starts in the Activities overview, and it can come back when the first window maps: run
+      `Main.overview.hide()` once the app's window is up.
+    - The nested top bar is black, which hides a black square around a tray icon. After the icon docks, give the
+      panel a colour (`Main.panel.set_style('background-color: #c8a0d0')`); the extension reads the panel's colour
+      only when it starts.
     - A new virtual device's first event is lost, so move the pointer once before the first click.
     - `notify_discrete_scroll` works, but the page lags behind it (the frame stalls above). Nudge the pointer and
       wait until a screenshot stops changing before clicking, or the click lands on another row.

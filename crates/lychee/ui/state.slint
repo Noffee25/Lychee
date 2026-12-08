@@ -454,8 +454,9 @@ export global Actions {
 
     callback open-mini();
     callback close-mini();
-    // From the tray's drop-down player: bring the main window to the front.
+    // From the tray's drop-down player: bring the main window to the front, or quit Lychee.
     callback open-main();
+    callback quit();
     callback start-window-drag();
     callback open-url(string);
 }

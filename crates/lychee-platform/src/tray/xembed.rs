@@ -12,9 +12,11 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Sender;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    AtomEnum, BackPixmap, ChangeWindowAttributesAux, ClientMessageEvent, ColormapAlloc, ConnectionExt as _,
-    CreateGCAux, CreateWindowAux, EventMask, ImageFormat, ImageOrder, PropMode, WindowClass,
+    AtomEnum, BackPixmap, ChangeWindowAttributesAux, ClientMessageEvent, ClipOrdering, ColormapAlloc,
+    ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, ImageFormat, ImageOrder, PropMode, Rectangle,
+    WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -30,6 +32,7 @@ struct Atoms {
     selection: u32,
     opcode: u32,
     visual: u32,
+    compositor: u32,
     manager: u32,
     xembed_info: u32,
     net_wm_name: u32,
@@ -55,6 +58,10 @@ pub(super) struct XEmbed {
     events: Sender<TrayEvent>,
     surface: Option<Surface>,
     manager: Option<u32>,
+    /// The tray's window that ours is in.
+    socket: Option<u32>,
+    /// The icon's outline is cut out of `socket` (see `dock`).
+    cut_out: bool,
     /// Our window, for whoever wants to remove the icon from another thread.
     window_id: Arc<AtomicU32>,
 }
@@ -66,6 +73,7 @@ impl XEmbed {
             selection: display.atom(&format!("_NET_SYSTEM_TRAY_S{}", display.screen))?,
             opcode: display.atom("_NET_SYSTEM_TRAY_OPCODE")?,
             visual: display.atom("_NET_SYSTEM_TRAY_VISUAL")?,
+            compositor: display.atom(&format!("_NET_WM_CM_S{}", display.screen))?,
             manager: display.atom("MANAGER")?,
             xembed_info: display.atom("_XEMBED_INFO")?,
             net_wm_name: display.atom("_NET_WM_NAME")?,
@@ -78,7 +86,17 @@ impl XEmbed {
             &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
         )?;
         display.conn.flush()?;
-        Ok(XEmbed { display: Arc::new(display), atoms, icon, events, surface: None, manager: None, window_id })
+        Ok(XEmbed {
+            display: Arc::new(display),
+            atoms,
+            icon,
+            events,
+            surface: None,
+            manager: None,
+            socket: None,
+            cut_out: false,
+            window_id,
+        })
     }
 
     /// The display, so another thread can remove the icon.
@@ -148,6 +166,11 @@ impl XEmbed {
             Event::Expose(e) if e.count == 0 && self.surface.as_ref().is_some_and(|s| s.window == e.window) => {
                 self.draw()?;
             }
+            // In the tray's window, or back on the root window after the tray went away.
+            Event::ReparentNotify(e) if self.surface.as_ref().is_some_and(|s| s.window == e.window) => {
+                self.socket = (e.parent != self.display.root).then_some(e.parent);
+                self.draw()?;
+            }
             // Buttons 4 to 7 are the scroll wheel.
             Event::ButtonPress(e) if (1..=3).contains(&e.detail) => {
                 tracing::trace!("button press on {:#x}", e.event);
@@ -185,6 +208,12 @@ impl XEmbed {
             })
             .unwrap_or((screen.root_visual, screen.root_depth));
         let alpha = depth == 32;
+        // GNOME Shell asks for the default visual and shows the icon on a square of the panel's
+        // colour (black on most themes). Don't try a 32-bit window there: GNOME Shell fails to make
+        // the window it puts such an icon in, and the X error that follows ends the whole shell.
+        // Its compositor leaves out what a window's shape leaves out, so the icon's outline is cut
+        // out of the tray's window instead.
+        self.cut_out = !alpha && self.tray_is_compositor(manager);
 
         if self.surface.as_ref().is_none_or(|s| s.depth != depth) {
             if let Some(old) = self.surface.take() {
@@ -217,9 +246,20 @@ impl XEmbed {
         conn.send_event(false, manager, EventMask::NO_EVENT, request)?;
         conn.flush()?;
         self.manager = Some(manager);
-        tracing::debug!("docked in the system tray (window {window:#x}, depth {depth})");
+        let cut_out = self.cut_out;
+        tracing::debug!("docked in the system tray (window {window:#x}, depth {depth}, outline cut out: {cut_out})");
         let _ = self.events.send(TrayEvent::Shown(true));
         Ok(())
+    }
+
+    /// Whether the tray `manager` belongs to the compositing manager (GNOME Shell's does). The
+    /// X server gives each client its own range of window ids, so then the two windows' ids share
+    /// the part above the resource id mask.
+    fn tray_is_compositor(&self, manager: u32) -> bool {
+        let conn = &self.display.conn;
+        let client = !conn.setup().resource_id_mask;
+        let owner = conn.get_selection_owner(self.atoms.compositor).ok().and_then(|c| c.reply().ok());
+        owner.is_some_and(|o| o.owner != 0 && o.owner & client == manager & client)
     }
 
     fn draw(&self) -> Result<()> {
@@ -232,8 +272,10 @@ impl XEmbed {
         let n = w.min(h);
         let icon = self.icon.scaled_argb(n as u32);
         let (left, top) = ((w - n) / 2, (h - n) / 2);
-        // Without alpha, blend onto what the tray shows behind the window.
-        let background = if s.alpha {
+        let socket = self.socket.filter(|_| self.cut_out);
+        // Without alpha, blend onto what the tray shows behind the window (unless the outline is
+        // cut out: then nothing around the icon shows).
+        let background = if s.alpha || socket.is_some() {
             None
         } else {
             conn.clear_area(false, s.window, 0, 0, 0, 0)?;
@@ -241,28 +283,58 @@ impl XEmbed {
         };
         let lsb = conn.setup().image_byte_order == ImageOrder::LSB_FIRST;
         let mut data = Vec::with_capacity(w * h * 4);
+        let mut outline = Vec::new();
         for y in 0..h {
             for x in 0..w {
                 let inside = (left..left + n).contains(&x) && (top..top + n).contains(&y);
                 let px = if inside { icon[(y - top) * n + (x - left)] } else { 0 };
-                let px = match &background {
-                    Some(bg) => {
-                        let i = (y * w + x) * 4;
-                        let under = bg.get(i..i + 4).map(|b| {
-                            let v = [b[0], b[1], b[2], b[3]];
-                            if lsb { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }
-                        });
-                        over(px, under.unwrap_or(0))
+                let px = if socket.is_some() {
+                    // A shape has no soft edges: it keeps the pixels the icon covers at least half of.
+                    if px >> 24 >= 0x80 {
+                        add_pixel(&mut outline, x as i16, y as i16);
+                        opaque(px)
+                    } else {
+                        0
                     }
-                    None => px,
+                } else if let Some(bg) = &background {
+                    let i = (y * w + x) * 4;
+                    let under = bg.get(i..i + 4).map(|b| {
+                        let v = [b[0], b[1], b[2], b[3]];
+                        if lsb { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }
+                    });
+                    over(px, under.unwrap_or(0))
+                } else {
+                    px
                 };
                 data.extend_from_slice(&if lsb { px.to_le_bytes() } else { px.to_be_bytes() });
             }
         }
         conn.put_image(ImageFormat::Z_PIXMAP, s.window, s.gc, s.width, s.height, 0, 0, 0, s.depth, &data)?;
+        if let Some(socket) = socket {
+            // Our window sits at the top left of the tray's, which has the same size.
+            conn.shape_rectangles(shape::SO::SET, shape::SK::BOUNDING, ClipOrdering::UNSORTED, socket, 0, 0, &outline)?;
+        }
         conn.flush()?;
         Ok(())
     }
+}
+
+/// Add a pixel to a shape made of one-pixel-high runs, built row by row from the left.
+fn add_pixel(shape: &mut Vec<Rectangle>, x: i16, y: i16) {
+    match shape.last_mut() {
+        Some(r) if r.y == y && r.x + r.width as i16 == x => r.width += 1,
+        _ => shape.push(Rectangle { x, y, width: 1, height: 1 }),
+    }
+}
+
+/// A premultiplied ARGB pixel's colour, fully opaque.
+fn opaque(px: u32) -> u32 {
+    let a = px >> 24;
+    if a == 0 {
+        return 0xff00_0000;
+    }
+    let channel = |shift: u32| (((px >> shift) & 0xff) * 255 / a).min(255) << shift;
+    0xff00_0000 | channel(16) | channel(8) | channel(0)
 }
 
 /// A premultiplied ARGB pixel over an opaque background pixel.
@@ -284,5 +356,23 @@ mod tests {
         assert_eq!(super::over(0, 0x0012_3456), 0xff12_3456);
         // Half-transparent white over black.
         assert_eq!(super::over(0x8080_8080, 0), 0xff80_8080);
+    }
+
+    #[test]
+    fn makes_pixels_opaque() {
+        assert_eq!(super::opaque(0xff11_2233), 0xff11_2233);
+        // Half-transparent white.
+        assert_eq!(super::opaque(0x8080_8080), 0xffff_ffff);
+        assert_eq!(super::opaque(0x8040_2000), 0xff7f_3f00);
+    }
+
+    #[test]
+    fn builds_shapes_from_runs() {
+        let mut shape = Vec::new();
+        for (x, y) in [(1, 0), (2, 0), (3, 0), (5, 0), (0, 1)] {
+            super::add_pixel(&mut shape, x, y);
+        }
+        let runs: Vec<_> = shape.iter().map(|r| (r.x, r.y, r.width, r.height)).collect();
+        assert_eq!(runs, [(1, 0, 3, 1), (5, 0, 1, 1), (0, 1, 1, 1)]);
     }
 }
