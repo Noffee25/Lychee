@@ -9,6 +9,7 @@
 //! receives [`MediaAction`]s on a channel, the same way every other control surface does.
 //!
 //! [`instance`] keeps one Lychee running per library: later launches hand it their files.
+//! [`tray`] puts Lychee's icon in the top bar, menu bar or notification area.
 
 use std::path::PathBuf;
 
@@ -21,6 +22,9 @@ mod mpris;
 mod nowplaying;
 #[cfg(windows)]
 mod smtc;
+pub mod tray;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub mod wayland;
 
 /// A request coming from the OS.
 #[derive(Clone, Debug, PartialEq)]

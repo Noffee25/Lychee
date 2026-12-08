@@ -34,6 +34,11 @@
   synced lyrics from LRCLIB.
 - **Mini player (Ctrl+M, ⌘M on a Mac).** A compact bar that stays on top. On Wayland, which has no "always on top",
   it runs through XWayland so it can.
+- **Tray icon.** Lychee's icon sits in the top bar, the menu bar on a Mac or the notification area on Windows.
+  Click it and a small player drops down with the cover, the song, a seek bar and the playback buttons, plus a
+  button that brings back the full window. GNOME shows tray icons only with the [AppIndicator
+  extension](https://extensions.gnome.org/extension/615/appindicator-support/) (Ubuntu ships it); KDE and most
+  other desktops show them out of the box.
 - **Desktop integration.** MPRIS on Linux (media keys, GNOME/KDE media controls, `playerctl`), System Media Transport Controls on Windows, and Now Playing on macOS (media keys, Control Center). Drag and drop files to play them, or pass them on the command line. "Open with Lychee" while it's running plays the files in the open window instead of starting a second Lychee.
 - **Remembers where you were.** On restart, Lychee restores your queue, the track you were on and its position.
 
@@ -158,12 +163,12 @@ crates/
   lychee-library   scanning, tags (lofty), artwork + colors, SQLite store, fuzzy search, lyrics
   lychee-lastfm    Last.fm auth, now playing, scrobbling with an offline queue
   lychee-platform  MPRIS (Linux), System Media Transport Controls (Windows), Now Playing (macOS),
-                   one running instance
+                   the tray icon, one running instance
   lychee-tagger    tag editor engine: lossless tag writing, EasyTAG masks, text clean-up, artist credits, undo
   lychee-lookup    MusicBrainz, Cover Art Archive and LRCLIB clients, album detection and matching
 packaging/         Linux installer and packages, Windows installer and icon, macOS app and disk image,
                    release notes
-  lychee           the app: Slint UI (ui/), controller, settings, mini player
+  lychee           the app: Slint UI (ui/), controller, settings, mini player, tray drop-down
 design/            interactive design prototypes (the app implements direction D, "Flow")
 docs/              features, architecture and technology notes
 ```

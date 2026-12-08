@@ -165,6 +165,11 @@ Lychee is a local-library music player for Linux, Windows and macOS, written in 
 - [ ] macOS: ⌘Q quits without asking about unsaved tag edits (the system ends the app directly)
 - [x] Single instance: opening files while Lychee runs ("Open with", the command line, `--edit`) hands them to the
   running window, which plays them (or opens them in the tag editor); a plain second launch brings it back
+- [x] **Tray icon** in GNOME's top bar (with the AppIndicator extension), KDE's system tray and other Linux panels,
+  the macOS menu bar and the Windows notification area. A click drops down a small player under the icon (above
+  it for a bottom taskbar): cover, title, artist and album, a seek bar, previous / play / next, and a button back
+  to the full window. It closes on Esc, on a click elsewhere or on the icon again. Tested on GNOME (Wayland);
+  the Windows and macOS versions are type-checked but not yet run.
 - [ ] Desktop notifications on track change
 
 ### Last.fm
@@ -180,7 +185,8 @@ Lychee is a local-library music player for Linux, Windows and macOS, written in 
 ---
 
 ## v0.2 "Daily Driver"
-- [ ] System tray icon with controls; optionally close to tray
+- [x] Tray icon with a drop-down player
+- [ ] Close to tray (keep playing with the window closed)
 - [ ] Waveform seek bar
 - [ ] Ratings and smart playlists (rules: genre, year, rating, play count, date added, format…)
 - [ ] Live folder watching, folder browser, M3U import/export

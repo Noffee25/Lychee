@@ -4,7 +4,8 @@
 //! no way to keep a window above the others, so on a Wayland session the mini player runs as a
 //! small helper process (`lychee --mini-player`) on XWayland, where the window manager honours
 //! "always on top". The two talk over the helper's stdin and stdout: the player state goes down
-//! as JSON lines and button presses come back as single words.
+//! as JSON lines and button presses come back as single words. The tray's drop-down player
+//! (`tray.rs`) uses the same plumbing ([`External`], [`MiniState`]).
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
@@ -24,9 +25,11 @@ pub struct MiniState {
     pub has_track: bool,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub format: String,
     pub position: String,
     pub duration: String,
+    pub duration_ms: i32,
     pub progress: f32,
     pub playing: bool,
     pub cover: Option<PathBuf>,
@@ -72,6 +75,27 @@ pub enum MiniEvent {
     Ready,
     Command(MiniCommand),
     /// The helper quit (or could not start).
+    Exited,
+}
+
+impl MiniEvent {
+    pub fn from_helper(event: HelperEvent) -> Option<MiniEvent> {
+        match event {
+            HelperEvent::Ready => Some(MiniEvent::Ready),
+            HelperEvent::Said(word) => MiniCommand::parse(&word).map(MiniEvent::Command),
+            HelperEvent::Exited => Some(MiniEvent::Exited),
+        }
+    }
+}
+
+/// What a helper process said.
+#[derive(Debug, PartialEq)]
+pub enum HelperEvent {
+    /// It is up ("ready").
+    Ready,
+    /// Any other line.
+    Said(String),
+    /// It quit (or could not start).
     Exited,
 }
 
@@ -123,19 +147,20 @@ pub fn is_wayland(window: &slint::Window) -> bool {
 // -------------------------------------------------------------------------------------------
 // Parent side
 
-/// A running helper process.
+/// A running helper process (`lychee <mode>`).
 pub struct External {
     child: Option<Child>,
     lines: Sender<String>,
-    events: Receiver<MiniEvent>,
-    last: Option<MiniState>,
+    events: Receiver<HelperEvent>,
+    last: Option<String>,
     pub ready: bool,
 }
 
 impl External {
-    pub fn spawn() -> std::io::Result<External> {
+    /// Start `lychee <args>` on X11 (`--mini-player`, `--tray`).
+    pub fn spawn(args: &[&str]) -> std::io::Result<External> {
         let mut child = Command::new(std::env::current_exe()?)
-            .arg("--mini-player")
+            .args(args)
             // Without a Wayland display winit uses X11, which XWayland provides.
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("WAYLAND_SOCKET")
@@ -160,34 +185,41 @@ impl External {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let event = match line.trim() {
-                    "ready" => MiniEvent::Ready,
-                    word => match MiniCommand::parse(word) {
-                        Some(c) => MiniEvent::Command(c),
-                        None => continue,
-                    },
+                    "ready" => HelperEvent::Ready,
+                    "" => continue,
+                    said => HelperEvent::Said(said.to_string()),
                 };
                 if events_tx.send(event).is_err() {
                     return;
                 }
             }
-            let _ = events_tx.send(MiniEvent::Exited);
+            let _ = events_tx.send(HelperEvent::Exited);
         })?;
         Ok(External { child: Some(child), lines, events, last: None, ready: false })
     }
 
     /// Send the state if it changed since last time.
     pub fn send(&mut self, state: &MiniState) {
-        if self.last.as_ref() == Some(state) {
-            return;
+        let Ok(json) = serde_json::to_string(state) else { return };
+        if self.last.as_ref() != Some(&json) {
+            let _ = self.lines.send(json.clone());
+            self.last = Some(json);
         }
-        if let Ok(json) = serde_json::to_string(state) {
-            let _ = self.lines.send(json);
-        }
-        self.last = Some(state.clone());
     }
 
-    pub fn poll(&self) -> Vec<MiniEvent> {
+    pub fn poll(&self) -> Vec<HelperEvent> {
         self.events.try_iter().collect()
+    }
+
+    /// Start the helper again (after it quit), with the state it last had.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn respawn(mut self, args: &[&str]) -> std::io::Result<External> {
+        let mut helper = External::spawn(args)?;
+        if let Some(json) = self.last.take() {
+            let _ = helper.lines.send(json.clone());
+            helper.last = Some(json);
+        }
+        Ok(helper)
     }
 }
 
@@ -260,13 +292,13 @@ pub fn run_helper() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn say(word: &str) {
+pub(crate) fn say(word: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{word}");
     let _ = out.flush();
 }
 
-fn select_x11_backend() -> anyhow::Result<()> {
+pub(crate) fn select_x11_backend() -> anyhow::Result<()> {
     use slint::winit_030::winit;
     #[allow(unused_mut)]
     let mut builder = winit::event_loop::EventLoop::<slint::winit_030::SlintEvent>::with_user_event();
@@ -286,8 +318,14 @@ fn select_x11_backend() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn apply(mini: &MiniWindow, s: &MiniState) {
-    let theme = mini.global::<Theme>();
+/// Show `s` in a helper's window (the mini player or the tray's drop-down).
+pub(crate) fn apply<W>(window: &W, s: &MiniState)
+where
+    W: ComponentHandle,
+    for<'a> Theme<'a>: slint::Global<'a, W>,
+    for<'a> Player<'a>: slint::Global<'a, W>,
+{
+    let theme = window.global::<Theme>();
     theme.set_colors(crate::themes::get(&s.theme, s.dark).slint_colors());
     theme.set_accent(Color::from_argb_encoded(0xFF00_0000 | s.accent));
     theme.set_on_accent(crate::themes::on_accent(s.accent));
@@ -300,11 +338,12 @@ fn apply(mini: &MiniWindow, s: &MiniState) {
             c.as_ref().and_then(|(_, img)| img.clone())
         })
     });
-    let player = mini.global::<Player>();
+    let player = window.global::<Player>();
     let now = NowPlaying {
         has_track: s.has_track,
         title: s.title.as_str().into(),
         artist: s.artist.as_str().into(),
+        album: s.album.as_str().into(),
         format: s.format.as_str().into(),
         has_cover: cover.is_some(),
         cover: cover.unwrap_or_default(),
@@ -316,6 +355,7 @@ fn apply(mini: &MiniWindow, s: &MiniState) {
     }
     player.set_playing(s.playing);
     player.set_progress(s.progress);
+    player.set_duration_ms(s.duration_ms);
     player.set_position_text(s.position.as_str().into());
     player.set_duration_text(s.duration.as_str().into());
 }

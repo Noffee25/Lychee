@@ -1,0 +1,8 @@
+<!-- The menu bar icon (a template: macOS tints it). The logo's disc with the label cut out, the
+     seed and the leaf. Rendered to menu-bar.png (36 × 36, shown at 18 points):
+     magick -background none -density 384 menu-bar.svg -resize 36x36 PNG32:menu-bar.png -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.5 29 29" width="36" height="36">
+  <path d="M19.6 7.4c1.2-3.3 4.3-5 7.6-4.6-.4 3.3-3.3 5.6-6.6 5.4z" fill="#000"/>
+  <path fill="#000" fill-rule="evenodd" d="M3 17.5a12 12 0 1 0 24 0a12 12 0 1 0-24 0zM9.8 17.5a5.2 5.2 0 1 0 10.4 0a5.2 5.2 0 1 0-10.4 0z"/>
+  <circle cx="15" cy="17.5" r="1.5" fill="#000"/>
+</svg>

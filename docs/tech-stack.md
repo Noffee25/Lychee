@@ -24,7 +24,8 @@ required attribution in Settings → About. Everything below targets **Linux (Wa
 | Linux media controls | **MPRIS** over **zbus 6** (or **mpris-server 0.11**) | Media keys, GNOME and KDE media widgets, `playerctl` |
 | Windows media controls | **SMTC** via the **windows** crate | Media keys, volume flyout, lock screen |
 | macOS media controls | **Now Playing** (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`) via **objc2-media-player** | Media keys, Control Center, headphone remotes |
-| Tray and notifications | **ksni** (Linux), **tray-icon** (Windows), **notify-rust** | |
+| Tray icon | Built in: XEmbed and StatusNotifierItem on **x11rb** and **zbus** (Linux), `Shell_NotifyIconW` via **windows** (Windows), `NSStatusItem` via **objc2-app-kit** (macOS) | The drop-down opens under the icon, so the icon has to report where it is and get single clicks. ksni (StatusNotifierItem only) gets just double clicks on GNOME; tray-icon brings GTK on Linux. These crates were already in the tree |
+| Notifications | **notify-rust** | |
 | Plumbing | tracing, thiserror/anyhow, serde + toml, directories, crossbeam-channel, interprocess (single instance), rfd (file dialogs) | |
 | Packaging | Flatpak + AppImage (+ .deb/.rpm); MSI or NSIS on Windows; GitHub Actions CI | |
 
@@ -138,7 +139,7 @@ BS.1770 meter (`lychee-audio/src/loudness.rs`, checked against the **ebur128** c
 | Feature | Linux | Windows |
 |---|---|---|
 | Media keys and OS media widgets | MPRIS over **zbus 6**. The interface is small enough to implement directly; **mpris-server 0.11** is the ready-made option (0.10 pulled in an unmaintained `zvariant_derive`, so check the zbus version) | System Media Transport Controls via the **windows** crate |
-| Tray icon | **ksni** (StatusNotifierItem over D-Bus, pure Rust) | **tray-icon** |
+| Tray icon | Built in (`lychee-platform::tray`): an XEmbed icon on GNOME, a StatusNotifierItem elsewhere, on x11rb and zbus. ksni was the plan, but GNOME's AppIndicator extension only activates a StatusNotifierItem on a double click | Built in: `Shell_NotifyIconW` via the **windows** crate (tray-icon was the plan) |
 | Notifications | **notify-rust** | **notify-rust** (toasts) |
 | Custom global hotkeys | XDG GlobalShortcuts portal via **ashpd** (Wayland), **global-hotkey** (X11) | **global-hotkey** |
 | File dialogs | **rfd** (uses XDG portals) | **rfd** |
@@ -187,6 +188,9 @@ Avoid **souvlaki**, the usual cross-platform media-controls crate. It has been u
 - `mpris-server 0.10` (on zbus 5, the same version Slint uses) on Linux, `windows 0.62` (SMTC) on Windows,
   `objc2-media-player 0.3` (Now Playing) on macOS, on the same objc2 0.6 that Slint, cpal and rfd use.
   souvlaki was avoided as planned.
+- The tray icon is Lychee's own code on crates that were already there: `x11rb` and `zbus` (XEmbed and
+  StatusNotifierItem) and `wayland-client` (activation tokens) on Linux, `windows` on Windows, `objc2-app-kit`
+  on macOS. ksni and tray-icon weren't needed.
 - `rfd` (file dialogs via XDG portals, with a zenity fallback), `directories`, `toml 1`, `tracing`
   (+ `tracing-subscriber` with its `Targets` filter)
 - Packaging: `.deb`, `.rpm` and a `.tar.xz` with `install.sh` for Linux; an Inno Setup installer and a

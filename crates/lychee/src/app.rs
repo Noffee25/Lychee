@@ -20,6 +20,8 @@ use lychee_core::{
 };
 use lychee_lastfm::{Scrobble, Scrobbler};
 use lychee_library::{AlbumSort, Library, LibraryIndex, ScanProgress, ScanSummary, TrackSort, sort_key};
+#[cfg(any(windows, target_os = "macos"))]
+use lychee_platform::tray::TrayEvent;
 use lychee_platform::{MediaAction, MediaControls, NowPlaying as OsNowPlaying, Playback, Repeat, instance};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
@@ -32,6 +34,8 @@ use crate::models::LazyModel;
 use crate::palette::{self, Command, Entry};
 use crate::settings::{Paths, ScrobbleArtist, Settings, ThemeMode};
 use crate::themes;
+#[cfg(all(unix, not(target_os = "macos")))]
+use crate::tray::TrayCommand;
 use crate::{
     Actions, AlbumCard, AlbumHeader, AlbumRow, AppState, AppWindow, ArtistCard, Choice, EqBand, GenreCard, GenreRow, Icons,
     InfoRow, LastfmUi, ListHeader, Lyric, MiniWindow, NavPlaylist, NowPlaying, PaletteItem, PickerAlbum, Player, QueueItem,
@@ -122,6 +126,14 @@ pub enum Action {
     OpenMini,
     CloseMini,
     RaiseMain,
+    /// From the tray's drop-down: back to the main window (with an activation token on Wayland).
+    OpenMain(Option<String>),
+    /// The tray's drop-down should close (`true`: it lost the focus).
+    #[cfg(any(windows, target_os = "macos"))]
+    TrayDismiss(bool),
+    /// The main window got the focus (which closes the tray's drop-down).
+    #[cfg(any(windows, target_os = "macos"))]
+    MainFocused,
     StartWindowDrag,
     OpenUrl(String),
     OpenPaths(Vec<PathBuf>),
@@ -252,6 +264,7 @@ macro_rules! wire_actions {
         a.on_toast_action({ let d = d.clone(); move || d.dispatch(Action::ToastAction) });
         a.on_open_mini({ let d = d.clone(); move || d.dispatch(Action::OpenMini) });
         a.on_close_mini({ let d = d.clone(); move || d.dispatch(Action::CloseMini) });
+        a.on_open_main({ let d = d.clone(); move || d.dispatch(Action::OpenMain(None)) });
         a.on_start_window_drag({ let d = d.clone(); move || d.dispatch(Action::StartWindowDrag) });
         a.on_open_url({ let d = d.clone(); move |u| d.dispatch(Action::OpenUrl(u.into())) });
     }};
@@ -263,6 +276,11 @@ pub fn wire_main(ui: &AppWindow, d: &Rc<Dispatcher>) {
 
 fn wire_mini(mini: &MiniWindow, d: &Rc<Dispatcher>) {
     wire_actions!(mini.global::<Actions>(), d);
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn wire_tray(popup: &crate::TrayWindow, d: &Rc<Dispatcher>) {
+    wire_actions!(popup.global::<Actions>(), d);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -463,6 +481,13 @@ pub struct App {
     /// The always-on-top helper process used on Wayland.
     mini_helper: Option<mini::External>,
     mini_helper_failed: bool,
+    /// The icon in the tray and its drop-down player.
+    tray: crate::tray::Tray,
+    /// Start the tray once the main window exists (it matters whether that is a Wayland one).
+    tray_pending: bool,
+    /// Wayland: a token from the tray, for the main window once `show` has made it again.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pending_activation: Option<(String, Instant)>,
     wayland: Option<bool>,
     dispatcher: std::rc::Weak<Dispatcher>,
     library: Arc<Library>,
@@ -584,6 +609,10 @@ impl App {
             mini: None,
             mini_helper: None,
             mini_helper_failed: false,
+            tray: Default::default(),
+            tray_pending: false,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            pending_activation: None,
             wayland: None,
             dispatcher: Rc::downgrade(dispatcher),
             library: s.library,
@@ -1068,31 +1097,20 @@ impl App {
             Action::ToastAction => self.run_toast_action(),
             Action::OpenMini => self.open_mini(),
             Action::CloseMini => {
-                if let Some(mini) = &self.mini {
-                    // The window is destroyed while the pointer is over it, so it would never
-                    // hear that the pointer left: clear the hover state for next time.
-                    mini.window().dispatch_event(slint::platform::WindowEvent::PointerExited);
-                    let _ = mini.hide();
-                }
-                // Dropping the helper closes its stdin, which makes it quit.
-                self.mini_helper = None;
-                self.handle(Action::RaiseMain);
+                self.close_mini();
+                self.raise_main(None);
             }
-            Action::RaiseMain => {
-                let wayland = self.main_is_wayland();
-                if let Some(ui) = self.ui.upgrade() {
-                    let _ = ui.show();
-                    // Wayland can't un-minimise or focus a window from the app; there the main
-                    // window was hidden instead and `show` maps it again.
-                    if !wayland {
-                        use slint::winit_030::WinitWindowAccessor;
-                        ui.window().with_winit_window(|w| {
-                            w.set_minimized(false);
-                            w.focus_window();
-                        });
-                    }
-                }
+            Action::RaiseMain => self.raise_main(None),
+            Action::OpenMain(token) => {
+                #[cfg(any(windows, target_os = "macos"))]
+                self.tray.hide(false);
+                self.close_mini();
+                self.raise_main(token);
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::TrayDismiss(lost_focus) => self.tray.hide(lost_focus),
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::MainFocused => self.tray.main_focused(),
             Action::StartWindowDrag => {
                 if let Some(mini) = &self.mini {
                     mini::start_drag(mini);
@@ -1163,9 +1181,10 @@ impl App {
         self.editor.poll();
         self.apply_editor_outcome();
         let mini_events = self.mini_helper.as_ref().map(|m| m.poll()).unwrap_or_default();
-        for event in mini_events {
+        for event in mini_events.into_iter().filter_map(MiniEvent::from_helper) {
             self.on_mini_event(event);
         }
+        self.poll_tray();
         while let Ok(folder) = self.folder_rx.try_recv() {
             match self.library.add_folder(&folder) {
                 Ok(()) => {
@@ -3077,7 +3096,7 @@ impl App {
             None => NowPlaying::default(),
         };
         self.for_players(|p| p.set_now(np.clone()));
-        self.sync_mini_helper();
+        self.sync_helpers();
         let (track, album) = (self.current.as_ref().map(|t| t.id), self.current.as_ref().map(|t| t.album_id));
         if self.now.track.get() != track || self.now.album.get() != album {
             self.now.track.set(track);
@@ -3127,7 +3146,7 @@ impl App {
                 p.set_duration_text(dur_text.clone());
             }
         });
-        self.sync_mini_helper();
+        self.sync_helpers();
     }
 
     fn for_players(&self, f: impl Fn(&Player)) {
@@ -3136,6 +3155,10 @@ impl App {
         }
         if let Some(mini) = &self.mini {
             f(&mini.global::<Player>());
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(popup) = &self.tray.popup {
+            f(&popup.global::<Player>());
         }
     }
 
@@ -3407,6 +3430,10 @@ impl App {
         if let Some(mini) = &self.mini {
             mini.global::<Theme>().set_colors(theme.slint_colors());
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(popup) = &self.tray.popup {
+            popup.global::<Theme>().set_colors(theme.slint_colors());
+        }
         // The theme's accent is the default one.
         self.apply_accent();
     }
@@ -3429,19 +3456,24 @@ impl App {
             theme.set_on_accent(themes::on_accent(accent_rgb));
             theme.set_tint(tint);
         }
-        // The mini player always follows what is playing.
+        // The mini player and the tray's drop-down always follow what is playing.
         let playing_rgb = if self.settings.dynamic_accent {
             self.current.as_ref().and_then(|t| index.album(t.album_id)).and_then(|a| a.accent)
         } else {
             None
         };
+        let rgb = themes::readable_accent(playing_rgb.unwrap_or(theme_def.accent), theme_def);
         if let Some(mini) = &self.mini {
-            let rgb = themes::readable_accent(playing_rgb.unwrap_or(theme_def.accent), theme_def);
             mini.global::<Theme>().set_accent(rgb_color(rgb));
             mini.global::<Theme>().set_on_accent(themes::on_accent(rgb));
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(popup) = &self.tray.popup {
+            popup.global::<Theme>().set_accent(rgb_color(rgb));
+            popup.global::<Theme>().set_on_accent(themes::on_accent(rgb));
+        }
         drop(index);
-        self.sync_mini_helper();
+        self.sync_helpers();
     }
 
     fn toast(&mut self, text: &str) {
@@ -3502,11 +3534,11 @@ impl App {
             return;
         }
         if self.wants_mini_helper() {
-            match mini::External::spawn() {
+            match mini::External::spawn(&["--mini-player"]) {
                 Ok(helper) => {
                     // The main window steps aside once the helper reports that it is on screen.
                     self.mini_helper = Some(helper);
-                    self.sync_mini_helper();
+                    self.sync_helpers();
                     return;
                 }
                 Err(e) => {
@@ -3583,6 +3615,165 @@ impl App {
         }
     }
 
+    /// Close the mini player, if it is open.
+    fn close_mini(&mut self) {
+        if let Some(mini) = &self.mini {
+            // The window is destroyed while the pointer is over it, so it would never hear that
+            // the pointer left: clear the hover state for next time.
+            mini.window().dispatch_event(slint::platform::WindowEvent::PointerExited);
+            let _ = mini.hide();
+        }
+        // Dropping the helper closes its stdin, which makes it quit.
+        self.mini_helper = None;
+    }
+
+    /// Bring the main window back and to the front. `token`: an activation token from the tray
+    /// (Wayland, where the compositor only moves the focus to a window that has one).
+    fn raise_main(&mut self, token: Option<String>) {
+        let wayland = self.main_is_wayland();
+        let Some(ui) = self.ui.upgrade() else { return };
+        let _ = ui.show();
+        // Wayland can't un-minimise or focus a window from the app; there the main window was
+        // hidden instead and `show` maps it again.
+        if !wayland {
+            use slint::winit_030::WinitWindowAccessor;
+            ui.window().with_winit_window(|w| {
+                w.set_minimized(false);
+                w.focus_window();
+            });
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(token) = token.filter(|_| wayland) {
+            if !self.activate_main(&token) {
+                // `show` makes the window again on the next turn of the event loop.
+                self.pending_activation = Some((token, Instant::now()));
+            }
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let _ = token;
+    }
+
+    /// Hand the compositor the token for the main window. False if the window isn't there yet.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn activate_main(&self, token: &str) -> bool {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::raw_window_handle::{
+            HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        let Some(ui) = self.ui.upgrade() else { return true };
+        ui.window()
+            .with_winit_window(|w| {
+                let (Ok(display), Ok(window)) = (w.display_handle(), w.window_handle()) else { return false };
+                let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) =
+                    (display.as_raw(), window.as_raw())
+                else {
+                    return true;
+                };
+                // SAFETY: both come from the live window, which outlives the call.
+                let result = unsafe {
+                    lychee_platform::wayland::activate(display.display.as_ptr(), window.surface.as_ptr(), token)
+                };
+                if let Err(e) = result {
+                    tracing::warn!("couldn't bring the main window to the front: {e}");
+                }
+                true
+            })
+            .unwrap_or(false)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Tray
+
+    /// Put Lychee's icon in the tray, as soon as the main window exists.
+    pub fn start_tray(&mut self) {
+        self.tray_pending = true;
+    }
+
+    fn poll_tray(&mut self) {
+        if self.tray_pending {
+            if let Some(wayland) = self.main_window_wayland() {
+                self.tray_pending = false;
+                self.tray.start(wayland);
+                self.sync_helpers();
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            for command in self.tray.poll() {
+                match command {
+                    TrayCommand::TogglePlay => self.toggle_play(),
+                    TrayCommand::Next => self.next(),
+                    TrayCommand::Previous => self.previous(),
+                    TrayCommand::Seek(fraction) => self.handle(Action::Seek(fraction)),
+                    TrayCommand::OpenMain(token) => self.handle(Action::OpenMain(token)),
+                }
+            }
+            if let Some((token, since)) = self.pending_activation.take() {
+                if !self.activate_main(&token) && since.elapsed() < Duration::from_secs(3) {
+                    self.pending_activation = Some((token, since));
+                }
+            }
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            for event in self.tray.clicks() {
+                match event {
+                    TrayEvent::Clicked { .. } => self.open_tray_popup(event),
+                    TrayEvent::ClickedOutside => self.tray.hide(false),
+                }
+            }
+            if self.tray.focus_check_due() && self.main_has_focus() {
+                self.tray.hide(false);
+            }
+        }
+    }
+
+    /// Whether the main window is a Wayland one; `None` until the window exists.
+    fn main_window_wayland(&self) -> Option<bool> {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let ui = self.ui.upgrade()?;
+        ui.window().with_winit_window(|w| w.window_handle().is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_))))
+    }
+
+    /// A click on the icon opens the drop-down, or closes it.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn open_tray_popup(&mut self, event: TrayEvent) {
+        if !self.tray.wants_open() {
+            return;
+        }
+        if self.tray.popup.is_none() {
+            let d = self.dispatcher.clone();
+            let popup = crate::tray::new_popup(move |lost_focus| {
+                if let Some(d) = d.upgrade() {
+                    d.dispatch(Action::TrayDismiss(lost_focus));
+                }
+            });
+            match popup {
+                Ok(popup) => {
+                    if let Some(d) = self.dispatcher.upgrade() {
+                        wire_tray(&popup, &d);
+                    }
+                    self.tray.popup = Some(popup);
+                }
+                Err(e) => {
+                    tracing::warn!("could not make the tray's drop-down: {e}");
+                    return;
+                }
+            }
+            self.apply_theme();
+            self.update_now_playing();
+            self.update_player_state();
+        }
+        self.tray.show(event);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn main_has_focus(&self) -> bool {
+        use slint::winit_030::WinitWindowAccessor;
+        self.ui.upgrade().and_then(|ui| ui.window().with_winit_window(|w| w.has_focus())).unwrap_or(false)
+    }
+
     fn on_mini_event(&mut self, event: MiniEvent) {
         match event {
             MiniEvent::Ready => {
@@ -3609,14 +3800,16 @@ impl App {
         }
     }
 
-    fn sync_mini_helper(&mut self) {
-        if self.mini_helper.is_none() {
+    /// Hand the player state to the mini player helper and the tray.
+    fn sync_helpers(&mut self) {
+        if self.mini_helper.is_none() && !self.tray.running() {
             return;
         }
         let state = self.mini_state();
         if let Some(helper) = &mut self.mini_helper {
             helper.send(&state);
         }
+        self.tray.sync(&state);
     }
 
     fn mini_state(&self) -> MiniState {
@@ -3638,9 +3831,11 @@ impl App {
             state.has_track = true;
             state.title = t.title.clone();
             state.artist = t.display_artist().to_string();
+            state.album = t.album.clone();
             state.format = short_format(&t.format);
             state.position = format_duration_ms(pos);
             state.duration = format_duration_ms(dur);
+            state.duration_ms = dur.min(i32::MAX as u64) as i32;
             state.progress = if dur > 0 { pos as f32 / dur as f32 } else { 0.0 };
             state.playing = self.status == PlaybackStatus::Playing;
             state.cover = t.artwork.as_deref().map(|k| self.library.artwork_large(k));
@@ -3927,6 +4122,7 @@ impl App {
             self.ui.upgrade().map(|ui| ui.global::<AppState>().get_right_tab().to_string()).unwrap_or_else(|| "queue".into());
         self.settings.save(&self.paths.config_file);
         self.mini_helper = None;
+        self.tray.stop();
         self.engine.stop();
     }
 }

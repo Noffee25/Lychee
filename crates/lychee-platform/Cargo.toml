@@ -1,6 +1,6 @@
 [package]
 name = "lychee-platform"
-description = "OS media integration for Lychee: MPRIS on Linux, System Media Transport Controls on Windows, Now Playing on macOS"
+description = "OS integration for Lychee: media controls (MPRIS, System Media Transport Controls, Now Playing), the tray icon, one running instance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,14 +14,47 @@ tracing.workspace = true
 mpris-server = "0.10"
 async-channel = "2"
 futures-lite = "2"
+# The tray icon (XEmbed and StatusNotifierItem). Both are already in the tree through Slint and
+# mpris-server, with these features.
+x11rb = { version = "0.13", features = ["randr"] }
+zbus = "5"
+# Raising the main window from the drop-down (xdg-activation), on winit's own Wayland connection.
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # The same objc2 generation as Slint, winit's helpers, cpal and rfd use, so nothing is duplicated.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSGraphics",
+    "NSImage",
+    "NSImageRep",
+    "NSResponder",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSDictionary",
+    "NSGeometry",
+    "NSString",
+    "NSValue",
+] }
 objc2-media-player = { version = "0.3", default-features = false, features = [
     "std",
     "block2",
@@ -41,5 +74,10 @@ windows = { version = "0.62", features = [
     "Storage",
     "Storage_Streams",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
     "Win32_System_WinRT",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }

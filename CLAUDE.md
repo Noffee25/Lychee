@@ -40,21 +40,24 @@ crates/
                    colours, in-memory LibraryIndex + fuzzy search, LRC lyrics, refresh_files()
   lychee-lastfm    Last.fm client and background Scrobbler with an offline queue
   lychee-platform  MPRIS (Linux), SMTC (Windows), Now Playing (macOS, nowplaying.rs), `open()` for URLs and
-                   folders, instance.rs (one running Lychee). The Windows and macOS backends are type-checked
-                   but have never been run here.
+                   folders, instance.rs (one running Lychee), tray/ (the tray icon: linux.rs picks xembed.rs or
+                   sni.rs, x11.rs; win.rs; macos.rs), wayland.rs (xdg-activation). The Windows and macOS
+                   backends are type-checked but have never been run here.
   lychee-tagger    tag editor engine: lossless read/write (file.rs), EasyTAG masks (mask.rs), clean-up
                    (process.rs), Session with pending edits, undo, saving (session.rs)
   lychee-lookup    MusicBrainz / Cover Art Archive / LRCLIB clients, album guessing and track matching
   lychee           the app (bin). src/: main.rs (startup, CLI), app.rs (controller), editor.rs (tag
-                   editor page), mini.rs (mini player + XWayland helper), models.rs (LazyModel),
-                   images.rs, palette.rs, lastfm.rs, settings.rs, eq.rs (equalizer presets and curve),
-                   screenshot.rs (headless renders)
+                   editor page), mini.rs (mini player + XWayland helper), tray.rs (tray drop-down + the
+                   Linux `--tray` helper), models.rs (LazyModel), images.rs, palette.rs, lastfm.rs,
+                   settings.rs, eq.rs (equalizer presets and curve), screenshot.rs (headless renders)
                    ui/: app.slint (window, routing, shortcuts), state.slint (AppState/Player/Actions),
-                   editor-state.slint (Editor), theme.slint, widgets.slint, icons.slint, views/*.slint
+                   editor-state.slint (Editor), tray.slint (TrayWindow), theme.slint, widgets.slint,
+                   icons.slint, views/*.slint
 design/            HTML prototypes; the app implements direction D "Flow" and its compact mini player
 docs/              features.md (done/planned), architecture.md, tech-stack.md, screenshots/
 assets/            desktop file, icons; windows/lychee.ico + lychee.res (from packaging/windows/make-icon.py);
-                   macos/lychee.icns (from packaging/macos/make-icns.py)
+                   macos/lychee.icns (from packaging/macos/make-icns.py), macos/menu-bar.png (the menu-bar
+                   template icon, rendered from menu-bar.svg with the command in its comment)
 packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, macos/build-dmg.sh + Info.plist,
                    release-notes.md, ci-report.sh (writes CI/release results to the status branches)
 ```
@@ -164,6 +167,39 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
   - Drags start only after a few pixels of movement, and Slint's pointer state is reset after the
     window manager takes over.
   - `LYCHEE_MINI=inprocess|external` forces either mode.
+- **Tray icon** (`tray.rs`, `ui/tray.slint`, `lychee-platform/src/tray/`; see `docs/architecture.md`):
+  - A click drops down `TrayWindow` next to the icon. Backends report `TrayEvent::Clicked` with the icon's
+    rect, the screen's usable area and the scale; `tray::place` does the maths. It closes on focus loss, Esc and
+    another click on the icon (`REOPEN_GUARD`: the click that took the focus mustn't reopen it).
+  - **Linux:** placing a window needs X11, so a helper, `lychee --tray [--tokens]` on XWayland, owns the icon and
+    the drop-down. It gets the mini player's JSON state lines (`MiniState`, with album and duration) and
+    answers with `TrayCommand` words. It's restarted up to three times if it quits after "ready".
+    `LYCHEE_TRAY=0` turns the tray off.
+  - **Which icon:** XEmbed on GNOME. The AppIndicator extension's legacy tray (on by default) sends the click to
+    the icon's window as synthetic X events, on button release. Elsewhere it's a StatusNotifierItem: KDE calls
+    `Activate` on a single click, GNOME only on a double click, so there it's only the fallback for when the
+    legacy tray is off. The XEmbed icon docks again when the tray comes back (the extension is turned off on the
+    lock screen).
+  - **Slint makes windows early:** the native window exists, hidden, from the event loop's first pass, so a
+    `set_position` before the first `show()` only moves it. Mutter then centres it when it maps, because there's
+    no USPosition hint. `x11::Display::prepare_drop_down` runs before every map: USPosition, the position,
+    `_GTK_FRAME_EXTENTS` (the shadow isn't part of the window) and `_NET_WM_STATE` (above, skip taskbar and
+    pager; mutter forgets it while the window is unmapped).
+  - **winit says `Focused(false)` when an X11 window maps,** before the focus arrives. Only a focus loss after a
+    `Focused(true)` closes the drop-down, or it closes as soon as it opens.
+  - **Raising a Wayland main window from the X11 helper:** with `--tokens` the expand button makes an X11 startup
+    id (`_NET_STARTUP_INFO` "new:"), which mutter accepts as an xdg-activation token.
+    `lychee_platform::wayland::activate` hands it over on winit's own Wayland connection. If the main window
+    doesn't exist yet (the Wayland mini player had hidden it), `pending_activation` retries for 3 s. Only make
+    tokens for a Wayland main window: a startup sequence nobody completes leaves a busy cursor.
+  - **Windows and macOS** run the icon and the drop-down in-process (`Action::TrayDismiss`, `MainFocused`).
+    - Windows: `Shell_NotifyIconW` on its own thread, version 4 callbacks, `Shell_NotifyIconGetRect`, the monitor's
+      work area and DPI; `TaskbarCreated` re-adds the icon. The drop-down skips the taskbar and asks for Windows
+      11's rounded corners.
+    - macOS: an `NSStatusItem` with the template `assets/macos/menu-bar.png` (36 px for 18 pt), positions in
+      points. The drop-down doesn't take the focus from the app in front, so a global NSEvent monitor reports
+      clicks elsewhere; a click on the main window closes it after 100 ms (`FOCUS_SETTLE`).
+    - Both type-check but have never run.
 - **macOS** has been type-checked but never run.
   - **Shortcuts:** Slint maps `Control` to ⌘ (and `Meta` to ⌃) there, so `@keys(Control + K)` is ⌘K.
     - Labels come from `AppState.mac` (Slint's `Platform.os`) in `.slint`, and from
@@ -360,6 +396,21 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     doesn't hand over it opens in the nested session, not on the owner's desktop.
   - MPRIS `SetPosition` on the private bus jumps near the end of a song, which is how gapless hand-overs
     are timed: the next title should arrive right at the old song's end.
+- **A nested GNOME Shell** is needed for anything in the top bar (the tray icon). Use the same approach, with a
+  fully private profile.
+  - Start it with `env -i` and private `HOME`/`XDG_*` folders, under `dbus-run-session`:
+    `gnome-shell --headless --wayland --virtual-monitor 1280x800 --wayland-display=NAME`.
+  - Before that, enable two extensions with `gsettings` (and set `disable-user-extensions false`):
+    - a copy of the AppIndicator extension in the private `~/.local/share/gnome-shell/extensions`;
+    - a five-line test extension whose `enable()` sets `global.context.unsafe_mode = true`. Unsafe mode opens
+      `org.gnome.Shell.Eval` and `org.gnome.Shell.Screenshot` on the private bus.
+  - Input goes through Eval: `global.stage.context.get_backend().get_default_seat().create_virtual_device(…)`,
+    then `notify_absolute_motion`, `notify_button` and `notify_keyval`.
+  - Windows can be read through Eval as well: `global.get_window_actors()` → `meta_window` (`get_frame_rect()`,
+    `has_focus()`, `minimized`), and `Shell.WindowTracker.get_default().get_startup_sequences()` for
+    activation tokens.
+  - Kill only what runs with the private bus or the test `LYCHEE_HOME` (check `/proc/PID/environ`). A
+    `pgrep -f` pattern also matches the shell that runs it.
 - Test fixtures: `crates/lychee-tagger/tests/fixtures` (tiny silent files in seven formats); the
   library test writes WAVs on the fly. Make larger test media with ffmpeg in a temp dir, never in the repo.
 
@@ -428,6 +479,9 @@ The owner asked for a lean dependency tree that loses no features. The Linux bui
   - `md-5` (replaced by `lychee_core::md5`, checked against RFC 1321 and the old crate's output);
   - `ebur128` was never added: `lychee_audio::loudness` implements BS.1770 (it would have brought three crates,
     one a second `bitflags`). It matched the crate to 0.0001 LU on FLAC, MP3, Opus, mono and 5.1 test files;
+  - `ksni` and `tray-icon` were never added: the tray icon uses x11rb, zbus and wayland-client (already there
+    through Slint and mpris-server), `windows` and `objc2-app-kit`. tray-icon would have brought GTK on Linux, and
+    GNOME activates a StatusNotifierItem (all ksni does) only on a double click;
   - `rayon` (scoped threads in `parallel_filter_map`);
   - `open` (`lychee_platform::open`);
   - `tracing-subscriber`'s `env-filter` (`Targets` parses the same `RUST_LOG` syntax);
@@ -455,5 +509,7 @@ Done and planned work is tracked in `docs/features.md`. Notable gaps:
   about unsaved tag edits.
 - EasyTAG features not done yet: playlist generator, loading file names from a text file, ID3v2.3/2.4
   conversion, stripping tags.
-- Also planned: AcoustID fingerprints, live folder watching, and a system tray. Volume levelling could
+- The tray icon was tested in a nested GNOME Shell only (XEmbed and the StatusNotifierItem fallback). KDE and
+  other panels, Windows and macOS haven't seen it yet.
+- Also planned: AcoustID fingerprints, live folder watching, and closing to the tray. Volume levelling could
   later write its measurements into files' ReplayGain tags from the tag editor.

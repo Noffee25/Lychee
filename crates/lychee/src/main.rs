@@ -13,6 +13,7 @@ mod palette;
 mod screenshot;
 mod settings;
 mod themes;
+mod tray;
 
 slint::include_modules!();
 
@@ -37,6 +38,11 @@ fn main() -> anyhow::Result<()> {
     // The always-on-top mini player helper (see `mini.rs`); its stdout is a pipe to the player.
     if std::env::args_os().nth(1).is_some_and(|a| a == "--mini-player") {
         return mini::run_helper();
+    }
+    // The tray icon and its drop-down player on X11 (see `tray.rs`), likewise.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--tray") {
+        return tray::run_helper();
     }
 
     let mut open: Vec<PathBuf> = Vec::new();
@@ -170,6 +176,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     ui.show()?;
+    // The icon in the top bar, menu bar or notification area (once the window is up).
+    dispatcher.with_app(|a| a.start_tray());
     // The native window exists now: read the system theme and hand it to the OS media controls.
     {
         let weak = ui.as_weak();
@@ -280,7 +288,8 @@ impl slint::winit_030::CustomApplicationHandler for OnExit {
     }
 }
 
-/// Theme changes and files dropped onto the window. Returns the timer that batches drops.
+/// Theme changes, files dropped onto the window, and (Windows, macOS) the focus, which closes the
+/// tray's drop-down. Returns the timer that batches drops.
 fn install_window_hooks(ui: &AppWindow, d: &Rc<Dispatcher>) -> slint::Timer {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
     let dropped: Rc<RefCell<(Vec<PathBuf>, Option<Instant>)>> = Rc::default();
@@ -292,6 +301,8 @@ fn install_window_hooks(ui: &AppWindow, d: &Rc<Dispatcher>) -> slint::Timer {
                 winit::event::WindowEvent::ThemeChanged(theme) => {
                     d.dispatch(Action::SystemThemeChanged(*theme == winit::window::Theme::Dark));
                 }
+                #[cfg(any(windows, target_os = "macos"))]
+                winit::event::WindowEvent::Focused(true) => d.dispatch(Action::MainFocused),
                 winit::event::WindowEvent::DroppedFile(path) => {
                     let mut drop = dropped.borrow_mut();
                     drop.0.push(path.clone());

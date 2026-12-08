@@ -28,17 +28,18 @@ crates/
 ├─ lychee-lastfm     Last.fm client (auth, now playing, scrobble, love) and a background Scrobbler
 │                    with a persistent offline queue
 ├─ lychee-platform   MediaControls: MPRIS (mpris-server) on Linux, SMTC (windows crate) on Windows,
-│                    Now Playing (objc2-media-player, on the main thread) on macOS
+│                    Now Playing (objc2-media-player, on the main thread) on macOS; the tray icon
+│                    (XEmbed / StatusNotifierItem, Shell_NotifyIconW, NSStatusItem); one instance
 ├─ lychee-tagger     Tag editor engine: read/write with lofty (lossless split/merge), EasyTAG masks,
 │                    text clean-up, a Session with pending changes, multi-selection and undo
 ├─ lychee-lookup     MusicBrainz (rate-limited), Cover Art Archive and LRCLIB clients; album
 │                    detection from tags and folder names; candidate scoring and track matching
 └─ lychee            The app: Slint UI (ui/*.slint), controller, settings, image cache, mini player,
-                     tag editor page (editor.rs)
+                     tray drop-down (tray.rs), tag editor page (editor.rs)
 ```
 
 Only `lychee` depends on Slint, and only `lychee-platform` has OS-specific code. Everything else is plain,
-testable Rust: `cargo test --workspace` runs 115 tests. They include an end-to-end scan of a temporary
+testable Rust: `cargo test --workspace` runs 147 tests. They include an end-to-end scan of a temporary
 music folder and tag round trips through seven container formats.
 
 ## Runtime
@@ -118,6 +119,37 @@ When the parent goes away, the helper's stdin closes and it quits. If XWayland i
 back to the in-process window. Two Wayland limits shape the rest: a minimised window can't be restored
 by the app, and an app can't focus itself. So the main window is hidden rather than minimised while the
 mini player is open, and showing it again maps a fresh window.
+
+## Tray icon
+
+A click on the icon drops down a small player (`TrayWindow` in `ui/tray.slint`) next to it. Every backend
+reports the click with where the icon is and the usable part of its screen, and `lychee_platform::tray::place`
+puts the drop-down below the icon in a top bar or above it in a bottom taskbar, kept on screen. It closes when
+it loses the focus, on Esc, and on another click on the icon. A click that takes the focus away from the open
+drop-down and lands on the icon closes it rather than opening it again (a 350 ms guard).
+
+- **Linux.** An app can't place its windows on Wayland, so the icon and the drop-down live in a helper on X11
+  (XWayland in a Wayland session): `lychee --tray`, fed the same JSON state lines as the mini player helper. It
+  answers with words (`toggle-play`, `next`, `previous`, `seek 0.42`, `open-main [TOKEN]`). If it quits after it
+  got going, the app starts it again (three times at most). The icon is an XEmbed icon on GNOME, whose
+  AppIndicator extension hands a legacy icon the click itself and keeps its window where the icon is. Elsewhere it
+  is a StatusNotifierItem (KDE, Xfce, wlroots bars), whose `Activate(x, y)` gives the click's position. GNOME
+  calls `Activate` only on a double click, so the StatusNotifierItem is GNOME's fallback when the extension's
+  legacy tray is off. The XEmbed icon docks again whenever the tray comes back (GNOME turns extensions off on
+  the lock screen).
+- **Bringing back a Wayland window.** The expand button has to raise the main window, and on Wayland only a
+  window that holds an xdg-activation token may take the focus. GNOME accepts an X11 startup id (a
+  `_NET_STARTUP_INFO` "new:" message the helper sends) as such a token. The helper passes it up with
+  `open-main`, and the app activates its surface with it on winit's own Wayland connection
+  (`lychee_platform::wayland::activate`). Tokens are only made when the main window is a Wayland one
+  (`--tokens`), because a startup sequence nobody completes leaves a busy cursor.
+- **Windows.** `Shell_NotifyIconW` on a thread of its own, whose hidden window receives the clicks
+  (`NOTIFYICON_VERSION_4`, so the keyboard works too). `Shell_NotifyIconGetRect` says where the icon is, the
+  monitor's work area where the taskbar isn't, and `TaskbarCreated` puts the icon back after Explorer restarts.
+  The drop-down is a window of the app's own, without a taskbar button.
+- **macOS.** An `NSStatusItem` with a template image (`assets/macos/menu-bar.png`, black with the shape in its
+  alpha), so the menu bar tints it. Opening the drop-down doesn't take the focus from the app in front, so a
+  global event monitor reports clicks elsewhere while it is open.
 
 ## Extension points
 

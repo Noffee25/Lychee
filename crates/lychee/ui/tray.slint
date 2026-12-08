@@ -1,0 +1,169 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Player, Actions } from "state.slint";
+import { Cover, IconButton, SeekBar } from "widgets.slint";
+
+// The drop-down player that opens from Lychee's icon in the top bar (Linux), the menu bar (macOS)
+// or the notification area (Windows). Rust places it next to the icon and hides it when it loses
+// the focus, on Esc, or on another click on the icon.
+export component TrayWindow inherits Window {
+    title: "Lychee";
+    icon: @image-url("icons/logo.svg");
+    no-frame: true;
+    always-on-top: true;
+    // Room around the card for the shadow drawn here (Linux, where the compositor draws none for an
+    // undecorated window with an alpha channel). macOS and Windows draw their own.
+    in property <length> shadow-room: 0px;
+    // Rounded corners on a transparent window (Linux, macOS). Windows 11 rounds the window itself.
+    in property <bool> rounded: true;
+    // The window's size, for placing it before it is shown.
+    out property <length> full-width: root.width;
+    out property <length> full-height: root.height;
+    callback dismiss();
+    width: 340px + 2 * root.shadow-room;
+    height: card-layout.preferred-height + 2 * root.shadow-room;
+    background: root.rounded ? transparent : Theme.surface;
+    default-font-family: "Geist";
+    default-font-size: 13.5px;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+    }
+    Rectangle {
+        x: root.shadow-room;
+        y: root.shadow-room;
+        width: root.width - 2 * root.shadow-room;
+        height: root.height - 2 * root.shadow-room;
+        background: Theme.surface;
+        border-radius: root.rounded ? Theme.radius-l : 0px;
+        border-width: root.rounded ? 1px : 0px;
+        border-color: Theme.border-2;
+        drop-shadow-blur: root.shadow-room * 0.75;
+        drop-shadow-offset-y: root.shadow-room > 0 ? 3px : 0px;
+        drop-shadow-color: root.shadow-room > 0 ? Theme.shadow : transparent;
+    }
+    card-layout := VerticalLayout {
+        x: root.shadow-room;
+        y: root.shadow-room;
+        width: root.width - 2 * root.shadow-room;
+        padding: 14px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            Cover {
+                width: 64px;
+                height: 64px;
+                radius: Theme.radius-m;
+                source: Player.now.cover;
+                has-image: Player.now.has-cover;
+                seed: Player.now.seed;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: Player.now.has-track ? Player.now.title : "Nothing playing";
+                    font-weight: 600;
+                    font-size: 14.5px;
+                    color: Player.now.has-track ? Theme.text : Theme.text-2;
+                    overflow: elide;
+                }
+                if Player.now.has-track: Text {
+                    text: Player.now.artist;
+                    font-size: 12.5px;
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+                if Player.now.has-track: Text {
+                    text: Player.now.album;
+                    font-size: 12px;
+                    color: Theme.text-3;
+                    overflow: elide;
+                }
+            }
+            // Back to the full window.
+            VerticalLayout {
+                alignment: start;
+                IconButton {
+                    icon: Icons.expand;
+                    size: 28px;
+                    icon-size: 14px;
+                    clicked => { Actions.open-main(); }
+                }
+            }
+        }
+        // While the pointer is over the bar, the left time shows where a click would go.
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            height: 16px;
+            if Player.now.has-track: Text {
+                width: 44px;
+                text: seek.previewing ? seek.preview-text : Player.position-text;
+                font-family: Theme.mono;
+                font-size: 11px;
+                color: seek.previewing ? Theme.accent : Theme.text-3;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            seek := SeekBar {
+                horizontal-stretch: 1;
+                visible: Player.now.has-track;
+                value: Player.progress;
+                duration-ms: Player.duration-ms;
+                changed(v) => { Actions.seek(v); }
+            }
+            if Player.now.has-track: Text {
+                width: 44px;
+                text: Player.duration-text;
+                font-family: Theme.mono;
+                font-size: 11px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            cross-axis-alignment: center;
+            spacing: 14px;
+            IconButton {
+                icon: Icons.prev;
+                size: 36px;
+                icon-size: 19px;
+                enabled: Player.now.has-track;
+                clicked => { Actions.previous(); }
+            }
+            Rectangle {
+                width: 42px;
+                height: 42px;
+                border-radius: 21px;
+                background: play-ta.has-hover ? Theme.text.mix(Theme.accent, 0.8) : Theme.text;
+                Image {
+                    source: Player.playing ? Icons.pause : Icons.play;
+                    colorize: Theme.bg;
+                    width: 18px;
+                    height: 18px;
+                }
+                play-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Actions.toggle-play(); }
+                }
+            }
+            IconButton {
+                icon: Icons.next;
+                size: 36px;
+                icon-size: 19px;
+                enabled: Player.now.has-track;
+                clicked => { Actions.next(); }
+            }
+        }
+    }
+}

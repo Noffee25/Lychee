@@ -1,4 +1,4 @@
-// Lychee: the "Flow" design. Main window and mini player.
+// Lychee: the "Flow" design. Main window, mini player and the tray's drop-down player.
 
 import "fonts/Geist-Regular.ttf";
 import "fonts/Geist-Medium.ttf";
@@ -25,8 +25,9 @@ import { CommandPalette, Welcome, Toast } from "views/overlays.slint";
 import { EditorPage, ScannerDialog, LookupDialog, QuitPrompt, AlbumPicker } from "views/editor.slint";
 import { Editor } from "editor-state.slint";
 import { MiniWindow } from "mini.slint";
+import { TrayWindow } from "tray.slint";
 
-export { AppState, Player, Actions, Theme, ThemeColors, Icons, MiniWindow, Editor }
+export { AppState, Player, Actions, Theme, ThemeColors, Icons, MiniWindow, TrayWindow, Editor }
 
 component Toolbar inherits Rectangle {
     height: 52px;
