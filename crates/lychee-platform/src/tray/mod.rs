@@ -2,7 +2,7 @@
 //! system tray and other Linux panels, the macOS menu bar and the Windows notification area.
 //!
 //! The icon only reports clicks, with where it sits on screen, so the app can open its drop-down
-//! player right next to it ([`place`]).
+//! player right next to it ([`place`]), and whether it is in a tray at all ([`TrayEvent::Shown`]).
 //!
 //! * Linux: an XEmbed tray icon on GNOME, where a click on a StatusNotifierItem only opens a menu
 //!   GNOME draws itself, while the legacy tray hands the click and the icon's position to the app.
@@ -69,6 +69,9 @@ pub enum TrayEvent {
     Clicked { icon: Rect, area: Rect, scale: f64 },
     /// macOS: a click in another app while [`TrayIcon::watch_outside_clicks`] is on.
     ClickedOutside,
+    /// A tray took the icon (`true`), or there is no tray to show it in (`false`): none was found,
+    /// or the one it was in went away. On Linux a tray that comes later still gets the icon.
+    Shown(bool),
 }
 
 /// A square RGBA image with straight (not premultiplied) alpha. The backends scale it to the
@@ -134,8 +137,9 @@ pub struct TrayIcon {
 }
 
 impl TrayIcon {
-    /// Put the icon in the tray. Clicks arrive on `events`. Returns `None` where there is no
-    /// tray to use (on Linux, no X display).
+    /// Put the icon in the tray. Clicks arrive on `events`, and [`TrayEvent::Shown`] once it is
+    /// known whether a tray took it. Returns `None` where there is no tray to use (on Linux, no X
+    /// display).
     #[allow(unused_variables)]
     pub fn new(icon: Icon, tooltip: &str, events: Sender<TrayEvent>) -> Option<TrayIcon> {
         #[cfg(all(unix, not(target_os = "macos")))]

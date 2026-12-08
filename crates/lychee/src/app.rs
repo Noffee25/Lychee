@@ -90,6 +90,9 @@ pub enum Action {
     SetTheme(String),
     SetDynamicAccent(bool),
     SetMiniOnTop(bool),
+    /// Show or hide the tray icon (hiding it also turns closing to the tray off).
+    SetTrayIcon(bool),
+    SetCloseToTray(bool),
     SetVolumeLevelling(bool),
     SetLevellingPreamp(i32),
     SetEqEnabled(bool),
@@ -235,6 +238,8 @@ macro_rules! wire_actions {
         a.on_set_theme({ let d = d.clone(); move |id| d.dispatch(Action::SetTheme(id.to_string())) });
         a.on_set_dynamic_accent({ let d = d.clone(); move |on| d.dispatch(Action::SetDynamicAccent(on)) });
         a.on_set_mini_on_top({ let d = d.clone(); move |on| d.dispatch(Action::SetMiniOnTop(on)) });
+        a.on_set_tray_icon({ let d = d.clone(); move |on| d.dispatch(Action::SetTrayIcon(on)) });
+        a.on_set_close_to_tray({ let d = d.clone(); move |on| d.dispatch(Action::SetCloseToTray(on)) });
         a.on_set_volume_levelling({ let d = d.clone(); move |on| d.dispatch(Action::SetVolumeLevelling(on)) });
         a.on_set_levelling_preamp({ let d = d.clone(); move |i| d.dispatch(Action::SetLevellingPreamp(i)) });
         a.on_set_eq_enabled({ let d = d.clone(); move |on| d.dispatch(Action::SetEqEnabled(on)) });
@@ -695,6 +700,8 @@ impl App {
         state.set_theme_mode(self.settings.theme.index());
         state.set_dynamic_accent(self.settings.dynamic_accent);
         state.set_mini_on_top(self.settings.mini_on_top);
+        state.set_tray_icon(self.settings.tray_icon);
+        state.set_close_to_tray(self.settings.close_to_tray && self.settings.tray_icon);
         state.set_volume_levelling(self.settings.volume_levelling);
         state.set_levelling_preamp(preamp_index(self.settings.levelling_preamp));
         state.set_eq_bands(ModelRc::from(self.eq_bands.clone()));
@@ -1026,6 +1033,31 @@ impl App {
                 self.mini_helper_failed = false;
                 if let Some(ui) = self.ui.upgrade() {
                     ui.global::<AppState>().set_mini_on_top(on);
+                }
+            }
+            Action::SetTrayIcon(on) => {
+                self.settings.tray_icon = on;
+                // Without the icon nothing would bring a closed window back.
+                self.settings.close_to_tray &= on;
+                self.settings_dirty = true;
+                if on {
+                    // Started on the next tick, like at launch.
+                    self.tray_pending = true;
+                } else {
+                    self.tray_pending = false;
+                    self.tray.stop();
+                }
+                if let Some(ui) = self.ui.upgrade() {
+                    let state = ui.global::<AppState>();
+                    state.set_tray_icon(on);
+                    state.set_close_to_tray(self.settings.close_to_tray);
+                }
+            }
+            Action::SetCloseToTray(on) => {
+                self.settings.close_to_tray = on && self.settings.tray_icon;
+                self.settings_dirty = true;
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.global::<AppState>().set_close_to_tray(self.settings.close_to_tray);
                 }
             }
             Action::LastfmConnect => self.lastfm_connect(),
@@ -2575,6 +2607,7 @@ impl App {
             Command::TagEditor => self.show_page(Page::Editor, true),
             Command::AddAlbumsToEditor => self.open_album_picker(),
             Command::Lastfm => self.lastfm_connect(),
+            Command::Quit => self.quit(),
         }
     }
 
@@ -3596,7 +3629,9 @@ impl App {
 
     fn main_is_wayland(&mut self) -> bool {
         if self.wayland.is_none() {
-            self.wayland = self.ui.upgrade().filter(|ui| ui.window().is_visible()).map(|ui| mini::is_wayland(ui.window()));
+            // Only known while the native window exists: a hidden Wayland window doesn't (`poll_tray`
+            // asks early on, before the window can be closed to the tray or hidden for the mini player).
+            self.wayland = self.main_window_wayland();
         }
         self.wayland.unwrap_or(false)
     }
@@ -3684,14 +3719,32 @@ impl App {
     // ---------------------------------------------------------------------------------------
     // Tray
 
-    /// Put Lychee's icon in the tray, as soon as the main window exists.
+    /// Put Lychee's icon in the tray (unless it's turned off), as soon as the main window exists.
     pub fn start_tray(&mut self) {
-        self.tray_pending = true;
+        self.tray_pending = self.settings.tray_icon;
+    }
+
+    /// Closing the main window hides it instead of quitting: closing to the tray is on, and a
+    /// tray shows the icon that brings the window back.
+    pub fn closes_to_tray(&self) -> bool {
+        self.settings.tray_icon && self.settings.close_to_tray && self.tray.shown() == Some(true)
+    }
+
+    /// Quit Lychee (the command palette's Quit). Unsaved tag edits: the editor asks first and
+    /// quits from there.
+    fn quit(&mut self) {
+        if self.request_close() {
+            self.shutdown();
+            let _ = slint::quit_event_loop();
+        }
     }
 
     fn poll_tray(&mut self) {
+        if self.wayland.is_none() {
+            self.main_is_wayland();
+        }
         if self.tray_pending {
-            if let Some(wayland) = self.main_window_wayland() {
+            if let Some(wayland) = self.wayland {
                 self.tray_pending = false;
                 self.tray.start(wayland);
                 self.sync_helpers();
@@ -3706,6 +3759,8 @@ impl App {
                     TrayCommand::Previous => self.previous(),
                     TrayCommand::Seek(fraction) => self.handle(Action::Seek(fraction)),
                     TrayCommand::OpenMain(token) => self.handle(Action::OpenMain(token)),
+                    // Kept by the tray itself (`Tray::shown`).
+                    TrayCommand::Shown(_) => {}
                 }
             }
             if let Some((token, since)) = self.pending_activation.take() {
@@ -3720,10 +3775,19 @@ impl App {
                 match event {
                     TrayEvent::Clicked { .. } => self.open_tray_popup(event),
                     TrayEvent::ClickedOutside => self.tray.hide(false),
+                    TrayEvent::Shown(_) => {}
                 }
             }
             if self.tray.focus_check_due() && self.main_has_focus() {
                 self.tray.hide(false);
+            }
+        }
+        // Settings say when there's no tray to show the icon in.
+        let missing = self.settings.tray_icon && self.tray.shown() == Some(false);
+        if let Some(ui) = self.ui.upgrade() {
+            let state = ui.global::<AppState>();
+            if state.get_tray_missing() != missing {
+                state.set_tray_missing(missing);
             }
         }
     }
@@ -4014,6 +4078,9 @@ impl App {
                 }
             }
             "mono" => self.handle(Action::SetMono(arg == "1")),
+            // Settings: the tray icon and closing to it (headless runs never start a real tray).
+            "tray" => self.handle(Action::SetTrayIcon(arg != "0")),
+            "close-to-tray" => self.handle(Action::SetCloseToTray(arg == "1")),
             "crossfeed" => match arg.parse::<i32>().unwrap_or(0) {
                 0 => self.handle(Action::SetCrossfeed(false)),
                 n => {
@@ -4167,6 +4234,7 @@ fn icon_by_name(icons: &Icons, name: &str) -> Image {
         "edit" => icons.get_edit(),
         "save" => icons.get_save(),
         "plus-square" => icons.get_plus_square(),
+        "logout" => icons.get_logout(),
         _ => icons.get_info(),
     }
 }

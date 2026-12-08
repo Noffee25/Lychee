@@ -157,26 +157,28 @@ fn set_tip(data: &mut NOTIFYICONDATAW, text: &str) {
     data.szTip[..wide.len()].copy_from_slice(&wide);
 }
 
-/// Put the icon in the notification area. False while there is no taskbar.
+/// Put the icon in the notification area, and report whether that worked. False while there is
+/// no taskbar.
 unsafe fn add_icon(hwnd: HWND) -> bool {
     let state = STATE.with(|s| {
-        s.borrow().as_ref().map(|s| (s.icon, s.tooltip.lock().map(|t| t.clone()).unwrap_or_default()))
+        s.borrow()
+            .as_ref()
+            .map(|s| (s.icon, s.tooltip.lock().map(|t| t.clone()).unwrap_or_default(), s.events.clone()))
     });
-    let Some((icon, tip)) = state else { return false };
+    let Some((icon, tip, events)) = state else { return false };
     let mut data = notify_data(hwnd);
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = WM_TRAY;
     data.hIcon = icon;
     set_tip(&mut data, &tip);
-    unsafe {
-        if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
-            return false;
-        }
+    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() };
+    if added {
         // Clicks then come as NIN_SELECT, with the icon's position.
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+        let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) };
     }
-    true
+    let _ = events.send(TrayEvent::Shown(added));
+    added
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

@@ -150,6 +150,15 @@ drop-down and lands on the icon closes it rather than opening it again (a 350 ms
 - **macOS.** An `NSStatusItem` with a template image (`assets/macos/menu-bar.png`, black with the shape in its
   alpha), so the menu bar tints it. Opening the drop-down doesn't take the focus from the app in front, so a
   global event monitor reports clicks elsewhere while it is open.
+- **Closing to the tray.** Settings → Tray icon can hide the icon (`tray_icon`) or close to the tray
+  (`close_to_tray`, only with the icon). Closing the main window then hides it (`CloseRequestResponse::HideWindow`)
+  and the music plays on; "Quit Lychee" in the command palette quits (⌘Q on a Mac). Every backend reports
+  `TrayEvent::Shown` when a tray takes the icon or there is none (the Linux helper passes it on as `shown` or
+  `no-tray`), and `App::closes_to_tray` only hides the window while a tray shows the icon. On GNOME without the
+  AppIndicator extension, closing quits as usual and Settings says why the option is greyed out; the helper keeps
+  waiting for an XEmbed tray, so turning the extension on later docks the icon. Whether the main window is a
+  Wayland one is remembered as soon as the window exists: a hidden Wayland window is destroyed, and asking only
+  then made the expand button drop its token.
 
 ## Extension points
 

@@ -135,6 +135,7 @@ impl XEmbed {
                     self.display.conn.unmap_window(s.window)?;
                     self.display.conn.flush()?;
                 }
+                let _ = self.events.send(TrayEvent::Shown(false));
             }
             Event::ConfigureNotify(e) => {
                 if let Some(s) = self.surface.as_mut().filter(|s| s.window == e.window) {
@@ -217,6 +218,7 @@ impl XEmbed {
         conn.flush()?;
         self.manager = Some(manager);
         tracing::debug!("docked in the system tray (window {window:#x}, depth {depth})");
+        let _ = self.events.send(TrayEvent::Shown(true));
         Ok(())
     }
 

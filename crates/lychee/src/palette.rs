@@ -27,6 +27,7 @@ pub enum Command {
     Lastfm,
     TagEditor,
     AddAlbumsToEditor,
+    Quit,
 }
 
 /// A shortcut label: macOS shows ⌘ where other systems say Ctrl (Slint maps Control to ⌘ there).
@@ -65,6 +66,8 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { command: Command::Lastfm, title: "Connect Last.fm", subtitle: "Scrobbling", hint: "", icon: "scrobble" },
     CommandInfo { command: Command::AddAlbumsToEditor, title: "Add albums to the tag editor", subtitle: "Pick albums from your library to edit together", hint: "", icon: "edit" },
     CommandInfo { command: Command::TagEditor, title: "Open the tag editor", subtitle: "Edit tags, artwork and lyrics; look albums up online", hint: "", icon: "edit" },
+    // The way out when closing the window only sends Lychee to the tray (macOS also has ⌘Q).
+    CommandInfo { command: Command::Quit, title: "Quit Lychee", subtitle: "Stop playing and exit", hint: shortcut("⌘Q", ""), icon: "logout" },
 ];
 
 #[derive(Clone, Debug, PartialEq)]

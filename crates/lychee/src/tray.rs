@@ -54,7 +54,8 @@ pub fn tooltip(state: &MiniState) -> String {
     }
 }
 
-/// What the drop-down asks the player to do (Linux, where it runs in the helper).
+/// What the helper tells the player (Linux): what the drop-down asks for, and whether the icon
+/// is in a tray.
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 #[derive(Debug, PartialEq)]
 pub enum TrayCommand {
@@ -64,11 +65,14 @@ pub enum TrayCommand {
     Seek(f32),
     /// Bring the main window to the front, with an activation token on Wayland.
     OpenMain(Option<String>),
+    /// A tray has the icon (`true`), or there is no tray to show it in.
+    Shown(bool),
 }
 
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 impl TrayCommand {
-    /// The helper's words: `toggle-play`, `next`, `previous`, `seek 0.5`, `open-main [TOKEN]`.
+    /// The helper's words: `toggle-play`, `next`, `previous`, `seek 0.5`, `open-main [TOKEN]`,
+    /// `shown`, `no-tray`.
     pub fn parse(line: &str) -> Option<TrayCommand> {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         Some(match word {
@@ -77,6 +81,8 @@ impl TrayCommand {
             "previous" => TrayCommand::Previous,
             "seek" => TrayCommand::Seek(rest.trim().parse().ok()?),
             "open-main" => TrayCommand::OpenMain(Some(rest.trim()).filter(|t| !t.is_empty()).map(String::from)),
+            "shown" => TrayCommand::Shown(true),
+            "no-tray" => TrayCommand::Shown(false),
             _ => return None,
         })
     }
@@ -88,6 +94,8 @@ impl TrayCommand {
             TrayCommand::Previous => "previous".into(),
             TrayCommand::Seek(f) => format!("seek {f}"),
             TrayCommand::OpenMain(token) => format!("open-main {}", token.as_deref().unwrap_or("")).trim_end().to_string(),
+            TrayCommand::Shown(true) => "shown".into(),
+            TrayCommand::Shown(false) => "no-tray".into(),
         }
     }
 }
@@ -119,24 +127,33 @@ mod linux {
         args: Vec<&'static str>,
         /// Restarts after the helper quit on its own.
         restarts: u32,
+        /// Whether a tray has the icon; `None` until the helper says.
+        shown: Option<bool>,
     }
 
     impl Tray {
         /// Start the helper. Needs an X display (XWayland on Wayland). `wayland`: the main window
         /// is a Wayland one, which the drop-down can only bring to the front with a token.
         pub fn start(&mut self, wayland: bool) {
+            self.restarts = 0;
+            self.shown = None;
             if std::env::var_os("DISPLAY").is_none() || std::env::var("LYCHEE_TRAY").is_ok_and(|v| v == "0") {
+                self.shown = Some(false);
                 return;
             }
             self.args = if wayland { vec!["--tray", "--tokens"] } else { vec!["--tray"] };
             match External::spawn(&self.args) {
                 Ok(helper) => self.helper = Some(helper),
-                Err(e) => tracing::warn!("could not start the tray icon: {e}"),
+                Err(e) => {
+                    tracing::warn!("could not start the tray icon: {e}");
+                    self.shown = Some(false);
+                }
             }
         }
 
         pub fn stop(&mut self) {
             self.helper = None;
+            self.shown = None;
         }
 
         /// What the drop-down asked for since the last call.
@@ -150,16 +167,24 @@ mod linux {
                             h.ready = true;
                         }
                     }
-                    HelperEvent::Said(line) => commands.extend(TrayCommand::parse(&line)),
+                    HelperEvent::Said(line) => match TrayCommand::parse(&line) {
+                        Some(TrayCommand::Shown(shown)) => self.shown = Some(shown),
+                        Some(command) => commands.push(command),
+                        None => {}
+                    },
                     HelperEvent::Exited => {
                         // A crash or a lost X connection: try again a few times. One that never
-                        // got going (no tray, no X server) stays gone.
+                        // got going (no X server) stays gone.
                         let Some(old) = self.helper.take() else { continue };
+                        self.shown = Some(false);
                         if old.ready && self.restarts < 3 {
                             self.restarts += 1;
                             tracing::warn!("the tray icon quit; starting it again");
                             match old.respawn(&self.args) {
-                                Ok(helper) => self.helper = Some(helper),
+                                Ok(helper) => {
+                                    self.helper = Some(helper);
+                                    self.shown = None;
+                                }
                                 Err(e) => tracing::warn!("could not start the tray icon: {e}"),
                             }
                         }
@@ -167,6 +192,11 @@ mod linux {
                 }
             }
             commands
+        }
+
+        /// Whether a tray shows the icon: `None` while that isn't known yet, or while it's off.
+        pub fn shown(&self) -> Option<bool> {
+            self.shown
         }
 
         /// Keep the helper up to date (only what changed is sent).
@@ -277,7 +307,13 @@ mod linux {
             let weak = popup.as_weak();
             std::thread::Builder::new().name("lychee-tray-clicks".into()).spawn(move || {
                 for event in events_rx {
-                    let _ = weak.upgrade_in_event_loop(move |popup| clicked(&popup, event));
+                    match event {
+                        // The player only closes to the tray while there is one.
+                        TrayEvent::Shown(shown) => say(&TrayCommand::Shown(shown).word()),
+                        event => {
+                            let _ = weak.upgrade_in_event_loop(move |popup| clicked(&popup, event));
+                        }
+                    }
                 }
             })?;
         }
@@ -397,6 +433,8 @@ mod inprocess {
         hidden_at: Option<Instant>,
         main_focused_at: Option<Instant>,
         tooltip: String,
+        /// Whether the notification area or menu bar has the icon; `None` until it says.
+        shown: Option<bool>,
     }
 
     impl Tray {
@@ -404,17 +442,34 @@ mod inprocess {
             let (tx, rx) = crossbeam_channel::unbounded();
             self.icon = super::icon().and_then(|icon| TrayIcon::new(icon, "Lychee", tx));
             self.events = self.icon.is_some().then_some(rx);
+            self.shown = if self.icon.is_some() { None } else { Some(false) };
+            self.tooltip.clear();
         }
 
         pub fn stop(&mut self) {
             self.hide(false);
             self.icon = None;
+            self.events = None;
             self.popup = None;
+            self.shown = None;
         }
 
-        /// Clicks on the icon since the last call.
-        pub fn clicks(&self) -> Vec<TrayEvent> {
-            self.events.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default()
+        /// Clicks on the icon since the last call. (Whether it is shown is kept for [`Tray::shown`].)
+        pub fn clicks(&mut self) -> Vec<TrayEvent> {
+            let events: Vec<TrayEvent> = self.events.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+            let mut clicks = Vec::new();
+            for event in events {
+                match event {
+                    TrayEvent::Shown(shown) => self.shown = Some(shown),
+                    click => clicks.push(click),
+                }
+            }
+            clicks
+        }
+
+        /// Whether the icon is shown: `None` while that isn't known yet, or while it's off.
+        pub fn shown(&self) -> Option<bool> {
+            self.shown
         }
 
         pub fn sync(&mut self, state: &MiniState) {
@@ -562,10 +617,13 @@ mod tests {
             TrayCommand::Seek(0.25),
             TrayCommand::OpenMain(None),
             TrayCommand::OpenMain(Some("lychee-1-2_TIME3".into())),
+            TrayCommand::Shown(true),
+            TrayCommand::Shown(false),
         ] {
             assert_eq!(TrayCommand::parse(&c.word()), Some(c));
         }
-        assert_eq!(TrayCommand::parse("shown"), None);
+        // "ready" is the helper's own word (`HelperEvent::Ready`).
+        assert_eq!(TrayCommand::parse("ready"), None);
         assert_eq!(TrayCommand::parse("seek x"), None);
     }
 

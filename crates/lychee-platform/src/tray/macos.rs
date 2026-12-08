@@ -47,6 +47,7 @@ impl Tray {
         }
         // On the press, like the menus next to it; the right button too (there's no menu).
         button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown);
+        let _ = events.send(TrayEvent::Shown(true));
         Some(Tray { item, _target: target, events, monitor: RefCell::new(None), mtm })
     }
 

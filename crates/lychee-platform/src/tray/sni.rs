@@ -138,6 +138,7 @@ pub fn watcher_running() -> bool {
 
 pub struct Sni {
     conn: Connection,
+    events: Sender<TrayEvent>,
 }
 
 impl Sni {
@@ -145,11 +146,12 @@ impl Sni {
         let conn = Connection::session()?;
         let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
         let display = Display::open().ok().map(Mutex::new);
-        let item = Item { pixmaps: pixmaps(icon), tooltip: tooltip.to_string(), events, display };
+        let item = Item { pixmaps: pixmaps(icon), tooltip: tooltip.to_string(), events: events.clone(), display };
         conn.object_server().at(PATH, item)?;
         conn.request_name(name.as_str())?;
         register(&conn, &name)?;
-        Ok(Sni { conn })
+        let _ = events.send(TrayEvent::Shown(true));
+        Ok(Sni { conn, events })
     }
 
     /// Register again whenever the watcher restarts (a panel restart, the extension turned off
@@ -160,11 +162,12 @@ impl Sni {
         let Ok(changes) = proxy.receive_name_owner_changed_with_args(&[(0, WATCHER)]) else { return };
         for change in changes {
             let Ok(args) = change.args() else { continue };
-            if args.new_owner().is_some() {
-                if let Err(e) = register(&self.conn, &name) {
-                    tracing::debug!("couldn't register the tray icon again: {e}");
-                }
-            }
+            // The watcher went away (no tray until it's back), or a new one came.
+            let shown = args.new_owner().is_some()
+                && register(&self.conn, &name)
+                    .inspect_err(|e| tracing::debug!("couldn't register the tray icon again: {e}"))
+                    .is_ok();
+            let _ = self.events.send(TrayEvent::Shown(shown));
         }
     }
 

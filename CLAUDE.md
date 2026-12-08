@@ -192,6 +192,18 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     `lychee_platform::wayland::activate` hands it over on winit's own Wayland connection. If the main window
     doesn't exist yet (the Wayland mini player had hidden it), `pending_activation` retries for 3 s. Only make
     tokens for a Wayland main window: a startup sequence nobody completes leaves a busy cursor.
+    - `App::wayland` is cached from `poll_tray` as soon as the main window exists. A hidden Wayland window is
+      destroyed, so when it was only asked on the expand click (after closing to the tray), the token was dropped.
+    - Mutter drops an activation for a surface that has no xdg_toplevel yet, and keeps one for an unmapped window
+      until it maps, so `pending_activation` only waits for the window to exist.
+  - **Settings → Tray icon** (after Appearance; "Menu bar icon" on a Mac) holds `tray_icon` and `close_to_tray`.
+    - Hiding the icon stops the tray and turns closing to the tray off, and its row greys out (`enabled: false`).
+    - Closing the main window hides it (`CloseRequestResponse::HideWindow`, `main.rs`) only while
+      `App::closes_to_tray`: that also needs a tray that shows the icon. Backends report `TrayEvent::Shown(bool)`
+      (the Linux helper says `shown` or `no-tray`), so on GNOME without the extension closing still quits, and
+      `AppState.tray-missing` makes Settings say why. The GNOME helper then waits for an XEmbed tray.
+    - Linux and Windows have no quit shortcut (Ctrl Q is the side panel), so "Quit Lychee" is a Ctrl+K palette
+      command (`Command::Quit`). Tag edits stay pending while the window is in the tray.
   - **Windows and macOS** run the icon and the drop-down in-process (`Action::TrayDismiss`, `MainFocused`).
     - Windows: `Shell_NotifyIconW` on its own thread, version 4 callbacks, `Shell_NotifyIconGetRect`, the monitor's
       work area and DPI; `TaskbarCreated` re-adds the icon. The drop-down skips the taskbar and asks for Windows
@@ -349,7 +361,7 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     - playback: `play-album:`, `track:N`, `seek:MS`, `pause`
     - UI: `palette:`, `tab:`, `theme:N` (mode), `look:ID` (theme), `art-colours:0|1`, `levelling:0|1`, `preamp:N`
       (0–3 = 0/+2/+4/+6 dB), `like`,
-      `queue:`, `toast:`
+      `queue:`, `toast:`, `tray:0|1` (the icon), `close-to-tray:0|1`
     - audio (`page:audio` shows Settings → Audio): `eq:ID` (a preset id from `eq.rs`, or `off`), `eq-band:N=DB`,
       `mono:0|1`, `crossfeed:0|1|2|3`
     - library: `add-folder:`, `like-album:`
@@ -409,6 +421,11 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
   - Windows can be read through Eval as well: `global.get_window_actors()` → `meta_window` (`get_frame_rect()`,
     `has_focus()`, `minimized`), and `Shell.WindowTracker.get_default().get_startup_sequences()` for
     activation tokens.
+  - Gotchas:
+    - A fresh shell starts in the Activities overview: run `Main.overview.hide()` first.
+    - A new virtual device's first event is lost, so move the pointer once before the first click.
+    - `notify_discrete_scroll` works, but the page lags behind it (the frame stalls above). Nudge the pointer and
+      wait until a screenshot stops changing before clicking, or the click lands on another row.
   - Kill only what runs with the private bus or the test `LYCHEE_HOME` (check `/proc/PID/environ`). A
     `pgrep -f` pattern also matches the shell that runs it.
 - Test fixtures: `crates/lychee-tagger/tests/fixtures` (tiny silent files in seven formats); the
@@ -511,5 +528,5 @@ Done and planned work is tracked in `docs/features.md`. Notable gaps:
   conversion, stripping tags.
 - The tray icon was tested in a nested GNOME Shell only (XEmbed and the StatusNotifierItem fallback). KDE and
   other panels, Windows and macOS haven't seen it yet.
-- Also planned: AcoustID fingerprints, live folder watching, and closing to the tray. Volume levelling could
-  later write its measurements into files' ReplayGain tags from the tag editor.
+- Also planned: AcoustID fingerprints and live folder watching. Volume levelling could later write its
+  measurements into files' ReplayGain tags from the tag editor.

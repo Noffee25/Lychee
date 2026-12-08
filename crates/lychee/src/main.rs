@@ -157,6 +157,11 @@ fn main() -> anyhow::Result<()> {
     {
         let d = dispatcher.clone();
         ui.window().on_close_requested(move || {
+            // Close to the tray: the window goes away and the music keeps playing. Tag edits stay
+            // pending until Lychee really quits.
+            if d.with_app(|a| a.closes_to_tray()) == Some(true) {
+                return slint::CloseRequestResponse::HideWindow;
+            }
             // Unsaved tag edits: ask first (the app shows a prompt).
             if d.with_app(|a| a.request_close()) == Some(false) {
                 return slint::CloseRequestResponse::KeepWindowShown;

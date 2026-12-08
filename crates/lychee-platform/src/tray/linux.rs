@@ -101,27 +101,43 @@ fn run(icon: Icon, events: Sender<TrayEvent>, shared: &Shared) {
             tracing::debug!("the X11 tray icon stopped: {e}");
         }
     };
+    // False if it couldn't register.
+    let run_sni = || {
+        let tooltip = shared.tooltip.lock().map(|t| t.clone()).unwrap_or_default();
+        match Sni::start(&icon, &tooltip, events.clone()) {
+            Ok(item) => {
+                if let Ok(mut h) = shared.sni.lock() {
+                    *h = Some(item.handle());
+                }
+                item.run();
+                true
+            }
+            Err(e) => {
+                tracing::warn!("no StatusNotifierItem: {e}");
+                false
+            }
+        }
+    };
 
     if gnome() {
         // GNOME Shell starts XWayland on demand, and its tray only once XWayland is up.
         if let Some(x) = xembed(Some(Duration::from_secs(4))) {
             return run_xembed(x);
         }
-        tracing::info!("GNOME's legacy tray is off; the tray icon opens the player on a double click");
-    } else if !sni::watcher_running() {
-        // An X11 tray (Xfce, MATE, KDE's proxy) may still come.
-        if let Some(x) = xembed(None) {
-            return run_xembed(x);
-        }
-    }
-    let tooltip = shared.tooltip.lock().map(|t| t.clone()).unwrap_or_default();
-    match Sni::start(&icon, &tooltip, events) {
-        Ok(item) => {
-            if let Ok(mut h) = shared.sni.lock() {
-                *h = Some(item.handle());
+        if sni::watcher_running() {
+            tracing::info!("GNOME's legacy tray is off; the tray icon opens the player on a double click");
+            if run_sni() {
+                return;
             }
-            item.run();
         }
-        Err(e) => tracing::warn!("no tray icon: {e}"),
+    } else if sni::watcher_running() && run_sni() {
+        return;
+    }
+    // No tray (on GNOME: the AppIndicator extension is off). An X11 one may still come: Xfce's,
+    // MATE's, KDE's proxy, or GNOME's once the extension is turned on.
+    tracing::info!("no system tray to put the icon in yet");
+    let _ = events.send(TrayEvent::Shown(false));
+    if let Some(x) = xembed(None) {
+        run_xembed(x);
     }
 }

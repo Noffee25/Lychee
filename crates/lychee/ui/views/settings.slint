@@ -580,6 +580,32 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     Section {
+                        title: AppState.mac ? "Menu bar icon" : "Tray icon";
+                        description: AppState.tray-icon && AppState.tray-missing
+                            ? "There's no tray to show the icon in. On GNOME, tray icons need the AppIndicator extension."
+                            : AppState.mac
+                            ? "Lychee's icon in the menu bar. A click on it opens a small player with the song, a seek bar and the playback buttons."
+                            : "Lychee's icon in the system tray (the top bar on GNOME). A click on it opens a small player with the song, a seek bar and the playback buttons.";
+                        has-switch: true;
+                        on <=> AppState.tray-icon;
+                        switched(on) => { Actions.set-tray-icon(on); }
+                        SettingRow {
+                            label: AppState.mac ? "Close to the menu bar" : "Close to the tray";
+                            enabled: AppState.tray-icon && !AppState.tray-missing;
+                            hint: !AppState.tray-icon
+                                ? (AppState.mac ? "Needs the menu bar icon, which brings the window back." : "Needs the tray icon, which brings the window back.")
+                                : AppState.tray-missing ? "Needs a tray to show the icon in."
+                                : AppState.mac ? "Closing the window keeps Lychee playing, and the menu bar icon brings it back. ⌘Q quits."
+                                : "Closing the window keeps Lychee playing, and the tray icon brings it back. To quit, use Quit Lychee in the command palette (Ctrl K).";
+                            Toggle {
+                                enabled: AppState.tray-icon && !AppState.tray-missing;
+                                checked <=> AppState.close-to-tray;
+                                toggled(on) => { Actions.set-close-to-tray(on); }
+                            }
+                        }
+                    }
+
+                    Section {
                         title: "Keyboard shortcuts";
                         ShortcutRow { action: "Play / pause"; keys: "Space"; }
                         ShortcutRow { action: "Previous / next track"; keys: AppState.mac ? "⌘← / ⌘→" : "Ctrl ← / Ctrl →"; }
