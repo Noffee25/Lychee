@@ -652,7 +652,7 @@ mod tests {
     fn the_drop_down_hangs_under_the_icon() {
         // A 340 × 168 card with 16 px of shadow around it, under a 16 px icon in a 32 px bar.
         let (x, y) = popup_origin(Rect::new(2000, 8, 16, 16), Rect::new(0, 32, 2560, 1408), 1.0, 372.0, 200.0, 16.0);
-        assert_eq!((x, y), (2008 - 170 - 16, 32 + 6 - 16));
+        assert_eq!((x, y), (2008 - 170 - 16, 32 + GAP as i32 - 16));
     }
 
     #[test]
