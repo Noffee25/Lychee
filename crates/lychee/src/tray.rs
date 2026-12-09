@@ -120,6 +120,7 @@ mod linux {
     use slint::ComponentHandle;
 
     use super::{REOPEN_GUARD, TrayCommand, popup_origin, tooltip};
+    use crate::images::Size;
     use crate::mini::{self, External, HelperEvent, MiniState, say};
     use crate::{Actions, TrayWindow};
 
@@ -272,6 +273,14 @@ mod linux {
         }
         {
             let weak = popup.as_weak();
+            popup.on_scale_factor_changed(move || {
+                if let Some(popup) = weak.upgrade() {
+                    mini::rescale_cover(&popup, Size::DROP_DOWN);
+                }
+            });
+        }
+        {
+            let weak = popup.as_weak();
             popup.on_dismiss(move || {
                 if let Some(popup) = weak.upgrade() {
                     hide(&popup, false);
@@ -367,7 +376,7 @@ mod linux {
                 h.tooltip = text;
             }
         });
-        mini::apply(popup, &state);
+        mini::apply(popup, &state, Size::DROP_DOWN);
     }
 
     fn clicked(popup: &TrayWindow, event: TrayEvent) {

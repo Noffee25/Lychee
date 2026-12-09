@@ -62,6 +62,12 @@ music folder and tag round trips through seven container formats.
   Row builders read live state when they run: the playing track and album through shared cells
   (`NowIds`), and tracks from `library.index()`. That way a `refresh()` shows a new highlight, like or
   edited title without rebuilding the page.
+- **Covers.** The artwork cache keeps a 320 px thumbnail and a 720 px version of each image. The GL renderer
+  draws images without mipmaps, so one shown at less than half its size sparkles. `ImageCache` therefore scales
+  a cover that's always drawn at one size (rows, headers, the player bar) to that size in physical pixels, for
+  the main window's scale factor. When that changes, the views are rebuilt. Album tiles, whose width follows the
+  window, get the thumbnail. The player bar, mini player and drop-down each get the now-playing cover at their
+  own size (`Player.now.small-cover`), and the Linux helpers scale the thumbnail themselves.
 - **Engine tokens.** Each loaded or pre-loaded track gets a token. The engine reports `Loaded`, `Started`
   (audible, which is how gapless hand-overs are detected), `Ended` and `Error` per token, and exposes the
   audible position through atomics.

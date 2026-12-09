@@ -325,6 +325,17 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
   - Only put images in rounded clips (e.g. `Cover`).
   - Show disabled states with colours (see `PillButton`, `FieldInput`).
   - Let `ListView`/`ScrollView` clip themselves (rectangular) and inset them inside rounded cards.
+- **FemtoVG draws images without mipmaps.** An image drawn at less than half its size skips pixels, and a
+  detailed cover sparkles with moiré (the 720 px cover in the drop-down's 64 px box did).
+  - Covers with a fixed size come from `ImageCache` scaled to it in physical pixels (`images::Size`, Lanczos3).
+    `Size::SONG_ROW` and the rest name the sizes in the `.slint` files: change a cover's size there and its
+    constant together. Album tiles, whose width follows the window, use the 320 px thumbnail as it is.
+  - `Player.now.small-cover` is the now-playing cover at the size this window's player bar, mini player or
+    drop-down draws it (`for_players` passes the size); `cover` is the side panel's.
+  - A window only knows its scale factor once it's up. The main app compares it on every tick
+    (`ImageCache::set_scale`, then `rescale_covers`). The Linux helpers' windows have a `scale-factor` property
+    (`1px / 1phx`) whose `changed` handler scales the cover again: the first state line can arrive before the
+    window exists, and a paused player sends no more.
 - `color` and `row` can't be used as property names. Use names like `bar-color`, `tiles`, `track`.
 - Add `cross-axis-alignment: center` to `HorizontalLayout`s, or icons and text sit off-centre.
 - Ids inside `if`/`for` aren't visible outside them. Use a small component with its own `changed`/`init`
@@ -448,6 +459,11 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
       wait until a screenshot stops changing before clicking, or the click lands on another row.
   - Kill only what runs with the private bus or the test `LYCHEE_HOME` (check `/proc/PID/environ`). A
     `pgrep -f` pattern also matches the shell that runs it.
+- **Checking covers.** A cover with fine rings or stripes (made with ImageMagick's `-fx`) shows aliasing at once.
+  - To tell whether a cover is drawn 1:1, compare a crop of it with the cache's thumbnail scaled down
+    (`magick THUMB.jpg -filter Lanczos -resize NxN`, then `magick compare -metric RMSE`). Matching is under 0.01.
+  - Test the X11 helpers at another scale with `WINIT_X11_SCALE_FACTOR=2`. `SLINT_SCALE_FACTOR` doesn't reach
+    winit, and it cut the drop-down's window off.
 - Test fixtures: `crates/lychee-tagger/tests/fixtures` (tiny silent files in seven formats); the
   library test writes WAVs on the fly. Make larger test media with ffmpeg in a temp dir, never in the repo.
 

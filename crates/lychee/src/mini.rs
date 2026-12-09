@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -17,6 +17,7 @@ use crossbeam_channel::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use slint::{Color, ComponentHandle, Image};
 
+use crate::images::{self, Size};
 use crate::{Actions, MiniWindow, NowPlaying, Player, Theme};
 
 /// Everything the mini player shows.
@@ -32,6 +33,7 @@ pub struct MiniState {
     pub duration_ms: i32,
     pub progress: f32,
     pub playing: bool,
+    /// The cover's 320 px thumbnail: the helper scales it to the size it draws it at.
     pub cover: Option<PathBuf>,
     /// ARGB colour of the placeholder cover.
     pub seed: u32,
@@ -247,7 +249,8 @@ impl Drop for External {
 // Helper process
 
 thread_local! {
-    static COVER: RefCell<Option<(PathBuf, Option<Image>)>> = const { RefCell::new(None) };
+    /// The helper's cover: the file, the size it was scaled to and the image.
+    static COVER: RefCell<Option<(PathBuf, Option<u32>, Option<Image>)>> = const { RefCell::new(None) };
 }
 
 /// Entry point of `lychee --mini-player`.
@@ -271,13 +274,21 @@ pub fn run_helper() -> anyhow::Result<()> {
         say(MiniCommand::Close.word());
         slint::CloseRequestResponse::KeepWindowShown
     });
+    {
+        let weak = mini.as_weak();
+        mini.on_scale_factor_changed(move || {
+            if let Some(mini) = weak.upgrade() {
+                rescale_cover(&mini, Size::MINI);
+            }
+        });
+    }
 
     let weak = mini.as_weak();
     std::thread::Builder::new().name("lychee-mini-state".into()).spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             let Ok(state) = serde_json::from_str::<MiniState>(&line) else { continue };
-            let _ = weak.upgrade_in_event_loop(move |mini| apply(&mini, &state));
+            let _ = weak.upgrade_in_event_loop(move |mini| apply(&mini, &state, Size::MINI));
         }
         // The player went away (or closed us): quit.
         let _ = slint::invoke_from_event_loop(|| {
@@ -318,8 +329,8 @@ pub(crate) fn select_x11_backend() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Show `s` in a helper's window (the mini player or the tray's drop-down).
-pub(crate) fn apply<W>(window: &W, s: &MiniState)
+/// Show `s` in a helper's window (the mini player or the tray's drop-down), whose cover is `size` big.
+pub(crate) fn apply<W>(window: &W, s: &MiniState, size: Size)
 where
     W: ComponentHandle,
     for<'a> Theme<'a>: slint::Global<'a, W>,
@@ -329,15 +340,8 @@ where
     theme.set_colors(crate::themes::get(&s.theme, s.dark).slint_colors());
     theme.set_accent(Color::from_argb_encoded(0xFF00_0000 | s.accent));
     theme.set_on_accent(crate::themes::on_accent(s.accent));
-    let cover = s.cover.as_ref().and_then(|path| {
-        COVER.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.as_ref().is_none_or(|(p, _)| p != path) {
-                *c = Some((path.clone(), Image::load_from_path(path).ok()));
-            }
-            c.as_ref().and_then(|(_, img)| img.clone())
-        })
-    });
+    let px = size.physical(window.window().scale_factor());
+    let cover = s.cover.as_deref().and_then(|path| helper_cover(path, px));
     let player = window.global::<Player>();
     let now = NowPlaying {
         has_track: s.has_track,
@@ -346,7 +350,7 @@ where
         album: s.album.as_str().into(),
         format: s.format.as_str().into(),
         has_cover: cover.is_some(),
-        cover: cover.unwrap_or_default(),
+        small_cover: cover.unwrap_or_default(),
         seed: Color::from_argb_encoded(s.seed),
         ..NowPlaying::default()
     };
@@ -358,6 +362,35 @@ where
     player.set_duration_ms(s.duration_ms);
     player.set_position_text(s.position.as_str().into());
     player.set_duration_text(s.duration.as_str().into());
+}
+
+/// The helper's cover scaled to `px` (kept: state lines come several times a second).
+fn helper_cover(path: &Path, px: Option<u32>) -> Option<Image> {
+    COVER.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.as_ref().is_none_or(|(p, n, _)| p != path || *n != px) {
+            *c = Some((path.to_path_buf(), px, images::decode(path, px).map(Image::from_rgb8)));
+        }
+        c.as_ref().and_then(|(_, _, img)| img.clone())
+    })
+}
+
+/// The helper's window has a new scale factor: scale its cover for it.
+pub(crate) fn rescale_cover<W>(window: &W, size: Size)
+where
+    W: ComponentHandle,
+    for<'a> Player<'a>: slint::Global<'a, W>,
+{
+    let player = window.global::<Player>();
+    let mut now = player.get_now();
+    let Some(path) = COVER.with(|c| c.borrow().as_ref().map(|(p, _, _)| p.clone())) else { return };
+    if !now.has_cover {
+        return;
+    }
+    if let Some(cover) = helper_cover(&path, size.physical(window.window().scale_factor())) {
+        now.small_cover = cover;
+        player.set_now(now);
+    }
 }
 
 #[cfg(test)]

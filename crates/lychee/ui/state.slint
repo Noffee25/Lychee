@@ -166,7 +166,10 @@ export struct NowPlaying {
     artists: [string],
     album: string,
     album-id: int,
+    // The side panel's big cover, and the same cover scaled for this window's player bar, mini player
+    // or drop-down (FemtoVG has no mipmaps: a big image drawn small sparkles, see images.rs).
     cover: image,
+    small-cover: image,
     has-cover: bool,
     seed: color,
     format: string,

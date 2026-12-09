@@ -1188,6 +1188,13 @@ impl App {
     // Periodic work
 
     fn tick(&mut self) {
+        // Covers are scaled for the main window's scale factor: known once the window is up, and it
+        // changes on another screen.
+        if let Some(ui) = self.ui.upgrade() {
+            if self.images.set_scale(ui.window().scale_factor()) {
+                self.rescale_covers();
+            }
+        }
         let ready = self.images.poll();
         if !ready.is_empty() {
             self.models.images_ready(&ready);
@@ -1992,7 +1999,7 @@ impl App {
         self.models.album_picker.set(shown.len(), move |row, need| {
             let index = library.index();
             let Some(a) = index.album(shown[row]) else { return PickerAlbum::default() };
-            let (cover, has_cover) = thumb(&images, a.artwork.as_deref(), need);
+            let (cover, has_cover) = row_cover(&images, a.artwork.as_deref(), Size::PICKER_ROW, need);
             let picker = picker.borrow();
             let songs = a.tracks.len();
             let mut detail = a.artist.clone();
@@ -2510,7 +2517,7 @@ impl App {
     }
 
     fn fill_cover(&self, cover: &mut Image, has: &mut bool, key: Option<&str>) {
-        if let Some(img) = key.and_then(|k| self.images.get_now(k, Size::Thumb)) {
+        if let Some(img) = key.and_then(|k| self.images.get_now(k, Size::PALETTE)) {
             *cover = img;
             *has = true;
         }
@@ -2691,7 +2698,7 @@ impl App {
                 let images = self.images.clone();
                 self.models.artists.set(artists.len(), move |row, need| {
                     let (name, detail, art) = &artists[row];
-                    let (cover, has_cover) = thumb(&images, art.as_deref(), need);
+                    let (cover, has_cover) = row_cover(&images, art.as_deref(), Size::ARTIST_ROW, need);
                     ArtistCard { name: name.into(), detail: detail.into(), cover, has_cover, seed: seed_color(name) }
                 });
             }
@@ -2704,7 +2711,8 @@ impl App {
                 self.list_play = play.iter().flat_map(|a| a.tracks.iter().copied()).collect();
                 let top: Vec<TrackRef> = tracks.iter().filter(|t| t.play_count > 0).take(10).cloned().collect();
                 let art = albums.iter().filter_map(|id| index.album(*id)).find_map(|a| a.artwork.clone());
-                let (cover, has_cover) = match art.as_deref().and_then(|k| self.images.get_now(k, Size::Large)) {
+                let header = art.as_deref().and_then(|k| self.images.get_now(k, Size::ARTIST_HEADER));
+                let (cover, has_cover) = match header {
                     Some(img) => (img, true),
                     None => (Image::default(), false),
                 };
@@ -2760,7 +2768,7 @@ impl App {
                     let items: Vec<GenreCard> = genres[row * cols..((row + 1) * cols).min(genres.len())]
                         .iter()
                         .map(|(name, detail, art)| {
-                            let (cover, has_cover) = thumb(&images, art.as_deref(), need);
+                            let (cover, has_cover) = row_cover(&images, art.as_deref(), Size::GENRE, need);
                             GenreCard { name: name.into(), detail: detail.into(), cover, has_cover, seed: genre_color(name) }
                         })
                         .collect();
@@ -2790,12 +2798,13 @@ impl App {
                 };
                 let total: u64 = p.tracks.iter().filter_map(|t| index.track(*t)).map(|t| t.duration_ms).sum();
                 let art = playlist_art(&index, &p.tracks);
-                let (cover, has_cover) = match art.first().and_then(|k| self.images.get_now(k, Size::Thumb)) {
+                let (cover, has_cover) = match art.first().and_then(|k| self.images.get_now(k, Size::PLAYLIST_HEADER)) {
                     Some(img) => (img, true),
                     None => (Image::default(), false),
                 };
+                let tile = Size::PLAYLIST_HEADER.mosaic_tile();
                 let covers: Vec<Image> = if art.len() == 4 {
-                    art.iter().map(|k| self.images.get_now(k, Size::Thumb).unwrap_or_default()).collect()
+                    art.iter().map(|k| self.images.get_now(k, tile).unwrap_or_default()).collect()
                 } else {
                     Vec::new()
                 };
@@ -2866,7 +2875,7 @@ impl App {
                 .iter()
                 .filter_map(|id| index.album(*id))
                 .map(|a| {
-                    let (cover, has_cover) = thumb(&images, a.artwork.as_deref(), need);
+                    let (cover, has_cover) = row_cover(&images, a.artwork.as_deref(), Size::Thumb, need);
                     AlbumCard {
                         id: handles.borrow_mut().get(a.id),
                         title: a.title.clone().into(),
@@ -2896,7 +2905,7 @@ impl App {
         let current = self.now.track.clone();
         self.models.tracks.set(ids.len(), move |row, need| {
             let Some(t) = library.index().track(ids[row]) else { return TrackRow::default() };
-            let (cover, has_cover) = thumb(&images, t.artwork.as_deref(), need);
+            let (cover, has_cover) = row_cover(&images, t.artwork.as_deref(), Size::SONG_ROW, need);
             TrackRow {
                 id: t.id as i32,
                 index: row as i32,
@@ -2922,7 +2931,8 @@ impl App {
         let tracks = index.album_tracks(id);
         self.album_ids = tracks.iter().map(|t| t.id).collect();
         let handle = self.handles.borrow_mut().get(album.id);
-        let (cover, has_cover) = match album.artwork.as_deref().and_then(|k| self.images.get_now(k, Size::Large)) {
+        let header = album.artwork.as_deref().and_then(|k| self.images.get_now(k, Size::ALBUM_HEADER));
+        let (cover, has_cover) = match header {
             Some(img) => (img, true),
             None => (Image::default(), false),
         };
@@ -3013,6 +3023,17 @@ impl App {
     // ---------------------------------------------------------------------------------------
     // UI state
 
+    /// Show the covers on screen again, scaled for the main window's new scale factor.
+    fn rescale_covers(&mut self) {
+        tracing::debug!("covers are scaled by {} now", self.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor()));
+        self.update_now_playing();
+        self.update_playlists_nav();
+        self.queue_changed_ui();
+        if self.page != Page::Editor {
+            self.refresh_page();
+        }
+    }
+
     fn refresh_library_views(&mut self) {
         let index = self.library.index();
         let s = index.stats().clone();
@@ -3041,9 +3062,13 @@ impl App {
         let images = self.images.clone();
         self.models.playlists.set(playlists.len(), move |row, need| {
             let (id, name, count, art) = &playlists[row];
-            let (cover, has_cover) = thumb(&images, art.first().map(String::as_str), need);
-            let covers: Vec<Image> =
-                if art.len() == 4 { art.iter().map(|k| thumb(&images, Some(k), need).0).collect() } else { Vec::new() };
+            let (cover, has_cover) = row_cover(&images, art.first().map(String::as_str), Size::SIDEBAR, need);
+            let tile = Size::SIDEBAR.mosaic_tile();
+            let covers: Vec<Image> = if art.len() == 4 {
+                art.iter().map(|k| row_cover(&images, Some(k), tile, need).0).collect()
+            } else {
+                Vec::new()
+            };
             NavPlaylist {
                 id: *id as i32,
                 name: name.into(),
@@ -3079,7 +3104,7 @@ impl App {
             move |row: usize, need: &mut dyn FnMut(&str)| {
                 let qi = indices[row];
                 let Some(t) = index.track(entries[qi].track) else { return QueueItem::default() };
-                let (cover, has_cover) = thumb(&images, t.artwork.as_deref(), need);
+                let (cover, has_cover) = row_cover(&images, t.artwork.as_deref(), Size::QUEUE_ROW, need);
                 QueueItem {
                     index: qi as i32,
                     title: t.title.clone().into(),
@@ -3102,9 +3127,11 @@ impl App {
     }
 
     fn update_now_playing(&mut self) {
+        let key = self.current.as_ref().and_then(|t| t.artwork.clone());
+        let cover = |size| key.as_deref().and_then(|k| self.images.get_now(k, size));
         let np = match &self.current {
             Some(t) => {
-                let (cover, has_cover) = match t.artwork.as_deref().and_then(|k| self.images.get_now(k, Size::Large)) {
+                let (cover, has_cover) = match cover(Size::PANEL) {
                     Some(img) => (img, true),
                     None => (Image::default(), false),
                 };
@@ -3123,6 +3150,8 @@ impl App {
                     album: t.album.clone().into(),
                     album_id: handle,
                     cover,
+                    // Set for each window below.
+                    small_cover: Image::default(),
                     has_cover,
                     seed: seed_color(&t.album),
                     format: short_format(&t.format).into(),
@@ -3132,7 +3161,10 @@ impl App {
             }
             None => NowPlaying::default(),
         };
-        self.for_players(|p| p.set_now(np.clone()));
+        // The player bar, mini player and drop-down each get the cover at the size they draw it.
+        self.for_players(|p, size| {
+            p.set_now(NowPlaying { small_cover: cover(size).unwrap_or_default(), ..np.clone() });
+        });
         self.sync_helpers();
         let (track, album) = (self.current.as_ref().map(|t| t.id), self.current.as_ref().map(|t| t.album_id));
         if self.now.track.get() != track || self.now.album.get() != album {
@@ -3151,7 +3183,7 @@ impl App {
             RepeatMode::One => 2,
         };
         let (volume, muted) = (self.settings.volume, self.settings.muted);
-        self.for_players(|p| {
+        self.for_players(|p, _| {
             p.set_playing(playing);
             p.set_shuffle(shuffle);
             p.set_repeat(repeat);
@@ -3173,7 +3205,7 @@ impl App {
         let progress = if dur > 0 { pos as f32 / dur as f32 } else { 0.0 };
         let pos_text: SharedString = format_duration_ms(pos).into();
         let dur_text: SharedString = format_duration_ms(dur).into();
-        self.for_players(|p| {
+        self.for_players(|p, _| {
             p.set_progress(progress);
             p.set_duration_ms(dur.min(i32::MAX as u64) as i32);
             if p.get_position_text() != pos_text {
@@ -3186,16 +3218,17 @@ impl App {
         self.sync_helpers();
     }
 
-    fn for_players(&self, f: impl Fn(&Player)) {
+    /// Run `f` on every window's `Player`, with the size of the small cover that window shows.
+    fn for_players(&self, f: impl Fn(&Player, Size)) {
         if let Some(ui) = self.ui.upgrade() {
-            f(&ui.global::<Player>());
+            f(&ui.global::<Player>(), Size::PLAYER_BAR);
         }
         if let Some(mini) = &self.mini {
-            f(&mini.global::<Player>());
+            f(&mini.global::<Player>(), Size::MINI);
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(popup) = &self.tray.popup {
-            f(&popup.global::<Player>());
+            f(&popup.global::<Player>(), Size::DROP_DOWN);
         }
     }
 
@@ -3910,7 +3943,7 @@ impl App {
             state.duration_ms = dur.min(i32::MAX as u64) as i32;
             state.progress = if dur > 0 { pos as f32 / dur as f32 } else { 0.0 };
             state.playing = self.status == PlaybackStatus::Playing;
-            state.cover = t.artwork.as_deref().map(|k| self.library.artwork_large(k));
+            state.cover = t.artwork.as_deref().map(|k| self.library.artwork_thumb(k));
             state.seed = seed_color(&t.album).as_argb_encoded();
         }
         state
@@ -4205,9 +4238,10 @@ impl App {
 // -------------------------------------------------------------------------------------------
 // Helpers
 
-fn thumb(images: &ImageCache, key: Option<&str>, need: &mut dyn FnMut(&str)) -> (Image, bool) {
+/// A cover for a lazily built row: the image if it's ready, or else `need` hears its key.
+fn row_cover(images: &ImageCache, key: Option<&str>, size: Size, need: &mut dyn FnMut(&str)) -> (Image, bool) {
     match key {
-        Some(k) => match images.get(k, Size::Thumb) {
+        Some(k) => match images.get(k, size) {
             Some(img) => (img, true),
             None => {
                 need(k);

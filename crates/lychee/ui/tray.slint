@@ -19,6 +19,11 @@ export component TrayWindow inherits Window {
     // The window's size, for placing it before it is shown.
     out property <length> full-width: root.width;
     out property <length> full-height: root.height;
+    // Physical pixels per logical one. The Linux helper scales its cover again when this changes: the
+    // window only learns it once it's up, and it changes on another screen.
+    out property <float> scale-factor: 1px / 1phx;
+    callback scale-factor-changed();
+    changed scale-factor => { root.scale-factor-changed(); }
     callback dismiss();
     width: 340px + 2 * root.shadow-room;
     height: card-layout.preferred-height + 2 * root.shadow-room;
@@ -61,7 +66,7 @@ export component TrayWindow inherits Window {
                 width: 64px;
                 height: 64px;
                 radius: Theme.radius-m;
-                source: Player.now.cover;
+                source: Player.now.small-cover;
                 has-image: Player.now.has-cover;
                 seed: Player.now.seed;
             }

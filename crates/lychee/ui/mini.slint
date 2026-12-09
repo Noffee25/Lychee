@@ -15,6 +15,11 @@ export component MiniWindow inherits Window {
     default-font-family: "Geist";
     default-font-size: 13.5px;
     property <bool> hovered: drag-ta.has-hover;
+    // Physical pixels per logical one. The Linux helper scales its cover again when this changes: the
+    // window only learns it once it's up, and it changes on another screen.
+    out property <float> scale-factor: 1px / 1phx;
+    callback scale-factor-changed();
+    changed scale-factor => { root.scale-factor-changed(); }
 
     // Drag the background to move the window. The move starts only once the pointer has
     // travelled a few pixels, so a plain click never hands the pointer to the window manager.
@@ -47,7 +52,7 @@ export component MiniWindow inherits Window {
             width: 60px;
             height: 60px;
             radius: 9px;
-            source: Player.now.cover;
+            source: Player.now.small-cover;
             has-image: Player.now.has-cover;
             seed: Player.now.seed;
         }
