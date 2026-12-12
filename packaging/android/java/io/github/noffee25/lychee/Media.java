@@ -12,6 +12,12 @@ import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -23,6 +29,7 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -58,6 +65,8 @@ final class Media {
 
     // Album art is decoded off the main thread, no larger than this.
     private static final int ART_SIZE = 720;
+    // The cover drawn for an album without one.
+    private static final int PLACEHOLDER_SIZE = 512;
 
     private static Media instance;
 
@@ -89,6 +98,8 @@ final class Media {
     private String album = "";
     private String artPath = "";
     private Bitmap art;
+    // The album `art` was drawn for, when it's a placeholder.
+    private String placeholderAlbum;
     private long duration;
     private boolean hasTrack;
     private boolean liked;
@@ -139,9 +150,9 @@ final class Media {
         this.duration = durationMs;
         this.liked = liked;
         hasTrack = true;
-        if (!artPath.equals(this.artPath)) {
+        if (!artPath.equals(this.artPath) || (artPath.isEmpty() && !album.equals(placeholderAlbum))) {
             this.artPath = artPath;
-            art = null;
+            art = artPath.isEmpty() ? placeholder(album) : null;
             decodeArt(artPath);
         }
         publishMetadata();
@@ -154,6 +165,7 @@ final class Media {
         hasTrack = false;
         title = artist = album = artPath = "";
         art = null;
+        placeholderAlbum = null;
         if (session != null) {
             session.setMetadata(null);
             session.setActive(false);
@@ -313,12 +325,15 @@ final class Media {
                 notifications.notify(NOTIFICATION_ID, notification);
             }
         } else {
+            // Paused notification first, then out of the foreground. The other way round, Android can
+            // post the copy it kept from startForeground (the playing one) after this update, and the
+            // notification stays stuck on Pause (as Media3 found, androidx/media#192).
+            if (!dismissed) {
+                notifications.notify(NOTIFICATION_ID, notification);
+            }
             if (service != null && foreground) {
                 service.stopForeground(Service.STOP_FOREGROUND_DETACH);
                 foreground = false;
-            }
-            if (!dismissed) {
-                notifications.notify(NOTIFICATION_ID, notification);
             }
         }
     }
@@ -515,13 +530,73 @@ final class Media {
             }
             Bitmap decoded = bitmap;
             Bridge.main.post(() -> {
-                if (path.equals(artPath) && decoded != null) {
-                    art = decoded;
+                if (path.equals(artPath)) {
+                    art = decoded != null ? decoded : placeholder(album);
                     publishMetadata();
                     update();
                 }
             });
         });
+    }
+
+    /**
+     * The cover Lychee shows for an album without one (Cover in crates/lychee/ui/widgets.slint): a
+     * diagonal gradient of the album's own colour with a music note, so the notification, the lock
+     * screen and Quick Settings' player look like the app rather than an empty grey card.
+     */
+    private Bitmap placeholder(String album) {
+        placeholderAlbum = album;
+        int size = PLACEHOLDER_SIZE;
+        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        int seed = seedColor(album);
+        Paint paint = new Paint();
+        paint.setShader(new LinearGradient(0, 0, size, size, scaleValue(seed, 1.25f), scaleValue(seed, 1 / 1.45f),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, size, size, paint);
+        Drawable note = context.getDrawable(R.drawable.art_note);
+        if (note != null) {
+            int n = Math.round(size * 0.34f);
+            int at = (size - n) / 2;
+            note.setBounds(at, at, at + n, at + n);
+            note.draw(canvas);
+        }
+        return bitmap;
+    }
+
+    /** An album's colour, from its title: seed_color in crates/lychee/src/app.rs. Keep them in step. */
+    static int seedColor(String text) {
+        int h = 0x811c9dc5;
+        for (byte b : text.getBytes(StandardCharsets.UTF_8)) {
+            h ^= b & 0xff;
+            h *= 0x01000193;
+        }
+        return hsl((h & 0xffffffffL) % 360, 0.32f, 0.36f);
+    }
+
+    private static int hsl(float h, float s, float l) {
+        float c = (1 - Math.abs(2 * l - 1)) * s;
+        float hp = (h % 360) / 60;
+        float x = c * (1 - Math.abs(hp % 2 - 1));
+        float r, g, b;
+        switch ((int) hp) {
+            case 0: r = c; g = x; b = 0; break;
+            case 1: r = x; g = c; b = 0; break;
+            case 2: r = 0; g = c; b = x; break;
+            case 3: r = 0; g = x; b = c; break;
+            case 4: r = x; g = 0; b = c; break;
+            default: r = c; g = 0; b = x;
+        }
+        float m = l - c / 2;
+        return Color.rgb(r + m, g + m, b + m);
+    }
+
+    /** Slint's `brighter(f)` (factor 1 + f) and `darker(f)` (factor 1 / (1 + f)): the HSV value scaled. */
+    private static int scaleValue(int color, float factor) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        hsv[2] = Math.min(1f, hsv[2] * factor);
+        return Color.HSVToColor(hsv);
     }
 
     // ---------------------------------------------------------------------------------------------

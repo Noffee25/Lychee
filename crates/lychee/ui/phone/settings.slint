@@ -289,6 +289,7 @@ component LinkCard inherits Rectangle {
 export component SettingsPage inherits Rectangle {
     property <bool> scrolled: sv.content-y < -40px;
     property <bool> can-connect: Player.lastfm.builtin-key || (Player.lastfm.api-key != "" && Player.lastfm.api-secret != "");
+    property <bool> lastfm-connected: Player.lastfm.state != "disconnected" && Player.lastfm.state != "connecting";
     sv := ScrollView {
         vertical-scrollbar-policy: always-off;
         content-width: self.visible-width;
@@ -405,69 +406,61 @@ export component SettingsPage inherits Rectangle {
                 Card {
                     title: "Last.fm";
                     description: "Scrobble what you listen to and keep your Last.fm profile up to date. Scrobbles wait while you're offline.";
-                    if Player.lastfm.state != "disconnected" && Player.lastfm.state != "connecting": VerticalLayout {
-                        spacing: 12px;
-                        Row {
-                            label: Player.lastfm.state == "error" ? "Connection needs attention" : "Connected as " + Player.lastfm.username;
-                            hint: Player.lastfm.state == "error" ? Player.lastfm.message
-                                : Player.lastfm.state == "offline" ? "Offline: \{Player.lastfm.pending} waiting, sent when you're back online."
-                                : Player.lastfm.scrobbled > 0 ? "\{Player.lastfm.scrobbled} scrobbled since Lychee started" + (Player.lastfm.last != "" ? ". Last: " + Player.lastfm.last : "")
-                                : "Scrobbling is on.";
-                        }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            if Player.lastfm.state == "error": Pill {
-                                horizontal-stretch: 1;
-                                text: "Reconnect";
-                                icon: Icons.link;
-                                primary: true;
-                                pill-height: 42px;
-                                clicked => { Actions.lastfm-connect(); }
-                            }
-                            Pill {
-                                horizontal-stretch: 1;
-                                text: "Profile";
-                                icon: Icons.external;
-                                pill-height: 42px;
-                                clicked => { Actions.lastfm-open-profile(); }
-                            }
-                            Pill {
-                                horizontal-stretch: 1;
-                                text: "Disconnect";
-                                icon: Icons.logout;
-                                danger: true;
-                                pill-height: 42px;
-                                clicked => { Actions.lastfm-disconnect(); }
-                            }
-                        }
-                    }
-                    if Player.lastfm.state == "connecting": Row {
-                        label: "Waiting for approval…";
-                        hint: "Approve Lychee on the Last.fm page that opened, then come back here.";
-                        Pill {
-                            text: "Cancel";
-                            has-icon: false;
+                    // One row for every state. Wrapped text inside an `if` is measured at its unwrapped width
+                    // (Slint 1.18), so a state row whose hint took two lines left the card a line short.
+                    Row {
+                        label: root.lastfm-connected
+                            ? (Player.lastfm.state == "error" ? "Connection needs attention" : "Connected as " + Player.lastfm.username)
+                            : Player.lastfm.state == "connecting" ? "Waiting for approval…" : "Not connected";
+                        hint: Player.lastfm.state == "error" ? Player.lastfm.message
+                            : Player.lastfm.state == "offline" ? "Offline: \{Player.lastfm.pending} waiting, sent when you're back online."
+                            : root.lastfm-connected ? (Player.lastfm.scrobbled > 0 ? "\{Player.lastfm.scrobbled} scrobbled since Lychee started" + (Player.lastfm.last != "" ? ". Last: " + Player.lastfm.last : "") : "Scrobbling is on.")
+                            : Player.lastfm.state == "connecting" ? "Approve Lychee on the Last.fm page that opened, then come back here."
+                            : Player.lastfm.message != "" ? Player.lastfm.message
+                            : root.can-connect ? "You approve Lychee on last.fm; no password is stored."
+                            : "This build has no Last.fm API key. Add your own to connect.";
+                        if !root.lastfm-connected: Pill {
+                            text: Player.lastfm.state == "connecting" ? "Cancel" : root.can-connect ? "Connect" : "Add key";
+                            icon: root.can-connect ? Icons.link : Icons.plus;
+                            has-icon: Player.lastfm.state != "connecting";
+                            primary: Player.lastfm.state != "connecting";
                             pill-height: 40px;
-                            clicked => { Actions.lastfm-cancel(); }
+                            clicked => {
+                                if (Player.lastfm.state == "connecting") {
+                                    Actions.lastfm-cancel();
+                                } else if (root.can-connect) {
+                                    Actions.lastfm-connect();
+                                } else {
+                                    Phone.dialog = "lastfm-keys";
+                                }
+                            }
                         }
                     }
-                    if Player.lastfm.state == "disconnected": Row {
-                        label: "Not connected";
-                        hint: root.can-connect ? "You approve Lychee on last.fm; no password is stored." : "This build has no Last.fm API key.";
-                        Pill {
-                            text: "Connect";
+                    if root.lastfm-connected: HorizontalLayout {
+                        spacing: 10px;
+                        if Player.lastfm.state == "error": Pill {
+                            horizontal-stretch: 1;
+                            text: "Reconnect";
                             icon: Icons.link;
                             primary: true;
-                            pill-height: 40px;
-                            enabled: root.can-connect;
+                            pill-height: 42px;
                             clicked => { Actions.lastfm-connect(); }
                         }
-                    }
-                    if Player.lastfm.message != "" && Player.lastfm.state == "disconnected": Text {
-                        text: Player.lastfm.message;
-                        font-size: 13px;
-                        color: Theme.danger;
-                        wrap: word-wrap;
+                        Pill {
+                            horizontal-stretch: 1;
+                            text: "Profile";
+                            icon: Icons.external;
+                            pill-height: 42px;
+                            clicked => { Actions.lastfm-open-profile(); }
+                        }
+                        Pill {
+                            horizontal-stretch: 1;
+                            text: "Disconnect";
+                            icon: Icons.logout;
+                            danger: true;
+                            pill-height: 42px;
+                            clicked => { Actions.lastfm-disconnect(); }
+                        }
                     }
                     Divider { }
                     Labelled {
@@ -488,6 +481,18 @@ export component SettingsPage inherits Rectangle {
                         Toggle {
                             checked: Player.lastfm.love-sync;
                             toggled(on) => { Actions.lastfm-set-love-sync(on); }
+                        }
+                    }
+                    // Its hint stays on one line (see above).
+                    if !Player.lastfm.builtin-key && Player.lastfm.api-key != "": Divider { }
+                    if !Player.lastfm.builtin-key && Player.lastfm.api-key != "": Row {
+                        label: "API account";
+                        hint: "Your own key and secret.";
+                        Pill {
+                            text: "Change";
+                            has-icon: false;
+                            pill-height: 40px;
+                            clicked => { Phone.dialog = "lastfm-keys"; }
                         }
                     }
                 }
@@ -614,6 +619,126 @@ export component AudioPage inherits Rectangle {
         title: "Audio";
         scrolled: root.scrolled;
         back: true;
+    }
+}
+
+// A text field in a dialog.
+component DialogField inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> password;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    forward-focus: input;
+    height: 52px;
+    border-radius: 14px;
+    background: Theme.surface-2;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Theme.accent : Theme.border-2;
+    input := TextInput {
+        x: 16px;
+        width: parent.width - 32px;
+        height: 100%;
+        font-size: 16px;
+        color: Theme.text;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.password ? InputType.password : InputType.text;
+        selection-background-color: Theme.accent.with-alpha(0.35);
+        accepted => { root.accepted(); }
+    }
+    if input.text == "": Text {
+        x: 16px;
+        text: root.placeholder;
+        font-size: 16px;
+        color: Theme.text-3;
+    }
+}
+
+// Last.fm's API account, for builds without one built in: its key and shared secret. Saving new
+// ones signs out (a session belongs to the key that made it), so unchanged ones aren't saved again.
+export component KeysDialog inherits Rectangle {
+    property <bool> complete: key.text != "" && secret.text != "";
+    function save() {
+        if (key.text != Player.lastfm.api-key || secret.text != Player.lastfm.api-secret) {
+            Actions.lastfm-set-keys(key.text, secret.text);
+        }
+        Phone.dialog = "";
+    }
+    Rectangle {
+        background: Theme.scrim;
+        TouchArea {
+            clicked => { Phone.dialog = ""; }
+        }
+    }
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Math.max(Phone.top + 16px, (parent.height - Phone.keyboard - self.height) / 2);
+        width: Math.min(parent.width - 40px, 420px);
+        height: body.preferred-height;
+        border-radius: 22px;
+        background: Theme.surface;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            Text {
+                text: "Last.fm API account";
+                font-size: 19px;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            Text {
+                text: "Create one on last.fm (any name and callback work), then paste its API key and shared secret here.";
+                font-size: 14px;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Create one on last.fm";
+                    icon: Icons.external;
+                    pill-height: 40px;
+                    clicked => { Actions.open-url("https://www.last.fm/api/account/create"); }
+                }
+            }
+            key := DialogField {
+                placeholder: "API key";
+                text: Player.lastfm.api-key;
+                accepted => { secret.focus(); }
+                init => { self.focus(); }
+            }
+            secret := DialogField {
+                placeholder: "Shared secret";
+                password: true;
+                text: Player.lastfm.api-secret;
+                accepted => {
+                    if (root.complete) {
+                        root.save();
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                Pill {
+                    text: "Cancel";
+                    has-icon: false;
+                    pill-height: 44px;
+                    clicked => { Phone.dialog = ""; }
+                }
+                Pill {
+                    text: "Save";
+                    has-icon: false;
+                    primary: true;
+                    pill-height: 44px;
+                    enabled: root.complete;
+                    clicked => { root.save(); }
+                }
+            }
+        }
     }
 }
 

@@ -3,6 +3,7 @@ package io.github.noffee25.lychee;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -129,6 +130,16 @@ public final class Bridge {
                 a.moveTaskToBack(true);
             }
         });
+    }
+
+    /**
+     * Whether the system is in dark mode. Asked on every configuration change: the copy of the
+     * configuration android-activity keeps isn't refreshed when the theme changes while Lychee runs.
+     */
+    static boolean isNightMode() {
+        Context c = activity != null ? activity : app;
+        int night = c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES;
     }
 
     static void setLightSystemBars(boolean light) {

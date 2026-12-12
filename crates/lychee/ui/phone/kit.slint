@@ -27,7 +27,8 @@ export global Phone {
     // What "Add to playlist" adds: "track" or "album", and its id.
     in-out property <string> add-what;
     in-out property <int> add-id;
-    // A dialog with a text field: "" (none), "new-playlist" or "rename-playlist".
+    // A dialog with text fields: "" (none), "new-playlist", "rename-playlist" or "lastfm-keys" (Last.fm's
+    // API account).
     in-out property <string> dialog;
     // The system bars and the on-screen keyboard (the window sets these).
     in-out property <length> safe-top;

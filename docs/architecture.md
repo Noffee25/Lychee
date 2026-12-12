@@ -209,9 +209,12 @@ Last.fm, media controls and the controller on both. Only the window differs.
   (`slint::invoke_from_event_loop`).
 - **Playback in the background.** `Media` publishes the song, cover, state and position to a `MediaSession`
   (lock screen, Quick Settings, Bluetooth, headsets, watches) and builds the MediaStyle notification, coloured
-  with the cover's accent, with a heart (`MediaAction::ToggleLike`). While music plays, `PlaybackService` runs
+  with the cover's accent, with a heart (`MediaAction::ToggleLike`). Android 13 and newer paint the player with
+  the cover and take its colours from it, so a song without one gets artwork drawn in Java (`Media.placeholder`:
+  the album's colour from `seed_color`, as in the app, with the note). While music plays, `PlaybackService` runs
   as a media playback foreground service and a partial wake lock is held, so Android stops neither the process
-  nor the CPU; paused, it leaves the foreground and the notification can be swiped away. Audio focus pauses for
+  nor the CPU; paused, it posts the paused notification, then leaves the foreground, and the notification can be
+  swiped away. Audio focus pauses for
   calls and other apps (and resumes after a transient loss), and "audio becoming noisy" pauses when headphones
   are unplugged.
 - **The lifecycle.** Back on the first page moves the task behind rather than finishing it. Going out of sight
@@ -224,8 +227,11 @@ Last.fm, media controls and the controller on both. Only the window differs.
   (`Paths::in_folder`). The scanner reads paths, so the system folder picker's tree URI is turned back into one
   (`/storage/emulated/0/…` or the volume's path). Android's media permission lets an app read audio files only;
   cover images and `.lrc` files next to the songs need "All files access", which Settings offers (embedded
-  covers and lyrics work without it).
+  covers and lyrics work without it). Granting it rescans the library, and the scanner reads unchanged songs
+  again when they have no artwork but their folder now has an image.
 - **Volume** is the system's: the phone build plays at full scale and the volume keys set the media volume.
+- **Dark mode.** "System" follows Android's night mode, asked from Java (`Bridge.isNightMode`) on every
+  configuration change: android-activity's own copy of the configuration keeps the values Lychee started with.
 
 ## Extension points
 

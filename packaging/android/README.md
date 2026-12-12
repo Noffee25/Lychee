@@ -36,6 +36,26 @@ with `adb install -r target/android/Lychee-*-android.apk` and read its log with 
 The phone interface can be tried without Android: build with `LYCHEE_PHONE_UI=1` (see CLAUDE.md for
 screenshots).
 
+### Trying it in an emulator
+
+```bash
+sdkmanager "emulator" "system-images;android-35;google_apis;arm64-v8a"
+```
+
+```bash
+avdmanager create avd -n lychee-test -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8
+```
+
+```bash
+emulator -avd lychee-test -no-window -no-boot-anim
+```
+
+Its sound comes out of the computer, so turn the media volume down first
+(`adb shell cmd audio set-volume 3 0`). Copy some music over with `adb push ~/Music/Album /sdcard/Music/`,
+then install the APK. `adb shell input tap X Y`, `adb exec-out screencap -p > shot.png` and
+`adb shell dumpsys media_session` (or `notification`) show what the app and its notification are doing;
+`adb emu gsm call 5551234` rings it.
+
 ## The release key
 
 Android installs an update only if it's signed with the same key as the installed app, so every release

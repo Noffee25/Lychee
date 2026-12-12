@@ -51,7 +51,16 @@ public final class MainActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         // The volume keys change the music's volume, also while nothing plays (not the ringer's).
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        // Draw behind the status and navigation bars; Lychee leaves room for them itself.
+        drawEdgeToEdge();
+        applySystemBars();
+    }
+
+    /**
+     * Draw behind the status and navigation bars; Lychee leaves room for them itself. Android 15 does
+     * this for apps that target it (hence the deprecation); earlier versions need asking.
+     */
+    @SuppressWarnings("deprecation")
+    private void drawEdgeToEdge() {
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false);
@@ -59,7 +68,6 @@ public final class MainActivity extends NativeActivity {
             window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
-        applySystemBars();
     }
 
     @Override

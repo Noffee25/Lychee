@@ -42,8 +42,11 @@ platform="$(ls -1d "$ANDROID_HOME"/platforms/android-* 2>/dev/null | sort -V | t
 android_jar="$platform/android.jar"
 ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$(newest "$ANDROID_HOME/ndk")}"
 toolchain="$(ls -1d "$ndk"/toolchains/llvm/prebuilt/* | head -n1)/bin"
+# android.jar has no java.lang.invoke.LambdaMetafactory, which javac needs for lambdas; the
+# build-tools' stubs provide it (as the Android Gradle plugin does).
+lambda_stubs="$build_tools/core-lambda-stubs.jar"
 for tool in "$build_tools/aapt2" "$build_tools/d8" "$build_tools/zipalign" "$build_tools/apksigner" \
-    "$android_jar" "$toolchain/clang" "$JAVA_HOME/bin/javac"; do
+    "$android_jar" "$lambda_stubs" "$toolchain/clang" "$JAVA_HOME/bin/javac"; do
     [ -e "$tool" ] || { echo "missing: $tool" >&2; exit 1; }
 done
 
@@ -88,7 +91,7 @@ done
     --min-sdk-version "$min_sdk" --target-sdk-version "$target_sdk" \
     --version-code "$version_code" --version-name "$version" \
     --java "$work/gen" "$work/res.zip"
-"$JAVA_HOME/bin/javac" -source 8 -target 8 -bootclasspath "$android_jar" -encoding UTF-8 -Xlint:-options \
+"$JAVA_HOME/bin/javac" -source 8 -target 8 -bootclasspath "$android_jar:$lambda_stubs" -encoding UTF-8 -Xlint:-options \
     -d "$work/classes" "$work/gen/io/github/noffee25/lychee/R.java" "$here"/java/io/github/noffee25/lychee/*.java
 "$build_tools/d8" --release --min-api "$min_sdk" --lib "$android_jar" --output "$work/apk" \
     $(find "$work/classes" -name '*.class')

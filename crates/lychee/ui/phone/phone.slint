@@ -22,7 +22,7 @@ import { AlbumGridPage, ArtistsPage, ListPage, LibraryPage, GenresPage, AlbumPag
 import { MiniPlayer, NowPlaying } from "player.slint";
 import { Sheets, NameDialog } from "sheets.slint";
 import { SearchPage } from "search.slint";
-import { SettingsPage, AudioPage, Welcome } from "settings.slint";
+import { SettingsPage, AudioPage, Welcome, KeysDialog } from "settings.slint";
 
 export { AppState, Player, Actions, Theme, ThemeColors, Icons, MiniWindow, TrayWindow, Editor, Phone }
 
@@ -301,7 +301,13 @@ export component AppWindow inherits Window {
             action-clicked => { Actions.toast-action(); }
         }
 
-        if Phone.dialog != "": NameDialog {
+        if Phone.dialog == "new-playlist" || Phone.dialog == "rename-playlist": NameDialog {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+        }
+        if Phone.dialog == "lastfm-keys": KeysDialog {
             x: 0px;
             y: 0px;
             width: parent.width;

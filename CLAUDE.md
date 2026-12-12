@@ -44,7 +44,8 @@ crates/
                    folders, instance.rs (one running Lychee), tray/ (the tray icon: linux.rs picks xembed.rs or
                    sni.rs, x11.rs; win.rs; macos.rs), wayland.rs (xdg-activation), android.rs (JNI to
                    packaging/android's Bridge.java: the media session, permissions, the folder picker). The
-                   Windows, macOS and Android backends are type-checked but have never been run here.
+                   Windows and macOS backends are type-checked but have never been run here; the Android one has
+                   run in an Android 15 emulator.
   lychee-tagger    tag editor engine: lossless read/write (file.rs), EasyTAG masks (mask.rs), clean-up
                    (process.rs), Session with pending edits, undo, saving (session.rs)
   lychee-lookup    MusicBrainz / Cover Art Archive / LRCLIB clients, album guessing and track matching
@@ -106,6 +107,17 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
   `rustup target add aarch64-linux-android`; then `ANDROID_HOME=… packaging/android/build-apk.sh` (see
   `packaging/android/README.md`). Without `ANDROID_KEYSTORE` it signs with a debug key, which can't update a
   release install.
+  - `android.jar` has no `java.lang.invoke.LambdaMetafactory`, so javac needs the build-tools'
+    `core-lambda-stubs.jar` on the boot class path for the Java side's lambdas (the script adds it).
+  - To try it, an emulator works: `sdkmanager "emulator" "system-images;android-35;google_apis;arm64-v8a"`,
+    `avdmanager create avd`, then `emulator -avd NAME -no-window` (no window on the owner's desktop) and drive it
+    with `adb shell input tap X Y` / `input keyevent`, `adb exec-out screencap -p`, `uiautomator dump`,
+    `dumpsys media_session` / `notification` / `activity services`, and `adb emu gsm call NUMBER` for a call.
+    `adb shell input text` types lowercase only: Slint 1.18 maps key codes without Shift (a hardware keyboard
+    has the same problem; the on-screen keyboard is fine).
+    Set the emulator's media volume to 0 first (`adb shell cmd audio set-volume 3 0`; check it with
+    `dumpsys audio`, because `cmd media_session volume --set` reports success and changes nothing): its sound
+    comes out of the computer.
 - **Release profile:** fat LTO, one codegen unit, and `opt-level = "s"` for the `lychee` crate only. That
   crate is mostly UI code generated from `.slint`; the audio and decoding crates stay at full speed.
   This cut the binary from 53 to 44 MB.
@@ -297,14 +309,26 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     (`jni-sys`); they post to Android's main thread and return at once. Java calls back through two native
     methods registered by `lychee_platform::android::init`: media actions (codes in `Bridge.java`) and events
     (music access, the picked folder, All files access). Keep the codes and signatures in step on both sides.
+  - **Dark mode:** android-activity's `AndroidApp::config()` keeps the configuration Lychee started with (its
+    copy comes from the Activity's first AssetManager), so on every `ConfigChanged` the night mode is asked from
+    Java (`Bridge.isNightMode`). Reading `config()` left "System" stuck on the theme Lychee started in.
   - **The notification** (`Media.java`): a `MediaSession` plus a `Notification.MediaStyle` notification,
     colourised with the cover's accent (`MediaControls::set_accent`), with previous, play/pause, next and a heart
     (`set_liked`, `MediaAction::ToggleLike`; Android 13+ shows the session's custom actions instead).
+    - Android 13+ draws the cover as the whole player's background (Quick Settings, the lock screen) and takes
+      its colours from it, so an album without a cover gets the one the app draws (`Media.placeholder`: the
+      album's colour as a diagonal gradient with the note, `res/drawable/art_note.xml`). `Media.seedColor` is
+      `seed_color` from `app.rs` in Java; keep the two in step.
     - A restored song doesn't post a notification until it's played (`played`): opening Lychee mustn't leave a
       notification behind.
     - While playing, `PlaybackService` is a `mediaPlayback` foreground service and a partial wake lock is held.
       Paused, it leaves the foreground (`STOP_FOREGROUND_DETACH`), so the notification can be swiped away
       (`MediaButtons` gets the delete intent and stops the service).
+      - Post the paused notification *before* `stopForeground`. The other way round, Android sometimes puts back
+        the copy it kept from `startForeground` afterwards, and the player stayed on Pause and couldn't be
+        dismissed (half the first pauses after a launch in the emulator; Media3 hit the same, androidx/media#192).
+      - Android 13+ shows the notification as the shade's player. Swiping that away only hides it (no delete
+        intent, the service stays until Android stops it); long-press → Hide cancels it.
     - Android 12+ can refuse to start a foreground service from the background; that's caught and the music
       plays on.
     - Audio focus: a loss pauses, a transient loss pauses and resumes on gain. `ACTION_AUDIO_BECOMING_NOISY`
@@ -313,6 +337,9 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     (`Paths::in_folder`). `READ_MEDIA_AUDIO` (`READ_EXTERNAL_STORAGE` up to Android 12) only lets an app read
     audio files, so cover images and `.lrc` files next to the songs need "All files access"
     (`MANAGE_EXTERNAL_STORAGE`), which Settings → Library offers ("Cover images and lyrics files").
+    - When it's granted, the library is scanned again, and unchanged songs without artwork are read again when
+      their folder has an image (`Library::paths_without_artwork`). The switch turns `AppState.all-files-access`
+      on itself when tapped, so the controller compares with the last answer it had (`App::all_files_access`).
     - The scanner reads paths, so the system folder picker's tree URI is mapped back to one
       (`MainActivity.folderPath`); folders from cloud providers can't be added (`Action::FolderNotReadable`).
   - **Edge to edge:** the window draws under the status and navigation bars. Slint's Java helper reports the
@@ -455,6 +482,11 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     the window in the nested mutter (see Testing).
 - `PillButton.other-text` reserves room for a second label (Play/Pause), so switching labels doesn't
   shift the buttons beside it.
+- **Wrapped text inside an `if` whose root is a layout** (`if x: Row { … }` with a hint that wraps, or
+  `if x: VerticalLayout { Text { wrap: word-wrap; } }`) is measured at its unwrapped width, so the layout around
+  it comes out a line short and the text runs out of its card. Wrapped text directly in an `if`
+  (`if x: Text { wrap: word-wrap; }`) and in rows that aren't conditional is measured right. Keep such rows
+  unconditional and change their texts with the state (the phone's Last.fm card), or keep their text to one line.
 - **`init` handlers run inside the component's `new()`**, before Rust has wired any callbacks or set any
   property. A callback invoked from `init` there does nothing. Gate such elements behind a flag Rust sets
   afterwards (`Phone.ready`).
@@ -669,8 +701,12 @@ Done and planned work is tracked in `docs/features.md`. Notable gaps:
   conversion, stripping tags.
 - The tray icon was tested in a nested GNOME Shell only (XEmbed and the StatusNotifierItem fallback). KDE and
   other panels, Windows and macOS haven't seen it yet.
-- Android: the Rust side type-checks for `aarch64-linux-android` and the phone interface has been checked in
-  headless screenshots (phone and tablet sizes, dark and light). Gaps: no tag editor on the phone, no Android
-  Auto (it needs a media browser service), no dragging to reorder the queue, 64-bit ARM only in releases.
+- Android: the APK has been built (on a Mac) and run in an Android 15 emulator: the welcome screen and the
+  permission prompt, scanning, playback, the notification and its buttons, the lock screen, playing in the
+  background and with the screen off, media keys, a phone call pausing and resuming, Back, swiping Lychee away
+  from Recents, relaunching, dark mode, All files access (covers and `.lrc` lyrics), the folder picker, the
+  portrait lock and the Last.fm key dialog with the on-screen keyboard. It hasn't run on a real phone yet.
+  Gaps: no tag editor on the phone, no Android Auto (it needs a media browser service), no dragging to reorder
+  the queue, 64-bit ARM only in releases.
 - Also planned: AcoustID fingerprints and live folder watching. Volume levelling could later write its
   measurements into files' ReplayGain tags from the tag editor.

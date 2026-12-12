@@ -592,6 +592,8 @@ pub struct App {
     album_ids: Vec<TrackId>,
     palette_entries: Vec<Entry>,
     system_dark: bool,
+    /// Android's "All files access", as last reported (`None` until then).
+    all_files_access: Option<bool>,
 
     scan_tx: Sender<ScanMsg>,
     scan_rx: Receiver<ScanMsg>,
@@ -707,6 +709,7 @@ impl App {
             album_ids: Vec::new(),
             palette_entries: Vec::new(),
             system_dark: s.system_dark,
+            all_files_access: None,
             scan_tx,
             scan_rx,
             loudness_tx,
@@ -839,12 +842,13 @@ impl App {
                 }
             }
             Action::AllFilesAccess(granted) => {
-                let before = self.ui.upgrade().is_some_and(|ui| ui.global::<AppState>().get_all_files_access());
+                // Not `AppState.all-files-access`: the switch in Settings turns that on itself when tapped.
+                let before = self.all_files_access.replace(granted);
                 if let Some(ui) = self.ui.upgrade() {
                     ui.global::<AppState>().set_all_files_access(granted);
                 }
                 // Covers and lyrics files can be read now: look again.
-                if granted && !before && !self.library.folders().is_empty() {
+                if granted && before == Some(false) && !self.library.folders().is_empty() {
                     self.start_scan();
                 }
             }
@@ -2060,6 +2064,12 @@ impl App {
                 ui.global::<AppState>().set_scan(ScanUi { active: false, text: SharedString::new(), progress: 1.0 });
                 match result {
                     Ok(summary) => {
+                        tracing::info!(
+                            "scanned the library: {} songs, {} read, {} removed",
+                            summary.total,
+                            summary.added_or_updated,
+                            summary.removed
+                        );
                         if summary.added_or_updated > 0 || summary.removed > 0 {
                             self.images.clear_missing();
                             let index = self.library.index();
@@ -2073,7 +2083,10 @@ impl App {
                             }
                         }
                     }
-                    Err(e) => self.toast(&format!("Scan failed: {e}")),
+                    Err(e) => {
+                        tracing::warn!("scan failed: {e}");
+                        self.toast(&format!("Scan failed: {e}"));
+                    }
                 }
                 self.update_settings_ui();
                 self.start_measuring();

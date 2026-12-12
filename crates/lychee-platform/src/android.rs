@@ -151,6 +151,11 @@ pub fn move_to_back() {
     call(c"moveToBack", c"()V", &[]);
 }
 
+/// Whether the system is in dark mode, or `None` when Java can't be asked.
+pub fn is_night_mode() -> Option<bool> {
+    call_bool(c"isNightMode", c"()Z", &[])
+}
+
 /// Dark status and navigation bar icons (for a light theme) or light ones (for a dark theme).
 pub fn set_light_system_bars(light: bool) {
     call(c"setLightSystemBars", c"(Z)V", &[Arg::Bool(light)]);

@@ -191,13 +191,17 @@ custom UI (the "Flow" design, see `design/`). Features are grouped by milestone.
   add to a playlist (or a new one), go to the album or artist, remove from a playlist. Playlists sort, rename,
   duplicate and delete from their sheet, with undo in the toast
 - [x] Search across albums, artists, songs and playlists (the desktop's fuzzy matcher)
-- [x] Settings: library folders (the system folder picker), rescanning, appearance and colour themes, Last.fm,
-  and an Audio page with mono audio, crossfeed, the ten-band equalizer (drag the curve) and volume levelling
+- [x] Settings: library folders (the system folder picker), rescanning, appearance and colour themes, Last.fm
+  (with your own API key when the build has none), and an Audio page with mono audio, crossfeed, the ten-band
+  equalizer (drag the curve) and volume levelling
 - [x] A welcome screen that asks for access to music and scans the Music folder straight away. With "All files
-  access" (optional) Lychee also reads cover images and `.lrc` lyrics kept next to the songs
+  access" (optional) Lychee also reads cover images and `.lrc` lyrics kept next to the songs; turning it on
+  looks for them at once
 - [x] **The playback notification:** the cover, title, artist and album, tinted with the album's colour on the
   Android versions that colour media notifications; previous, play/pause, next and ♥ (three of them in the
-  compact view), and a seek bar on Android 13 and newer. While paused it can be swiped away. The same media
+  compact view), and a seek bar on Android 13 and newer. An album without a cover gets Lychee's own artwork (its
+  colour as a gradient with a note), so the Quick Settings and lock screen player isn't a grey box. While paused
+  it can be swiped away. The same media
   session drives the lock screen, Quick Settings' player, Bluetooth and wired headset buttons, car stereos and
   watches
 - [x] Keeps playing in the background (a media playback foreground service while music plays), and Back on the

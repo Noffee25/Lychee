@@ -118,8 +118,10 @@ fn run(app: AndroidApp) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Java knows: android-activity's configuration (`app.config()`) keeps the theme Lychee started
+/// with when it changes while Lychee runs.
 fn is_dark(app: &AndroidApp) -> bool {
-    app.config().ui_mode_night() == UiModeNight::Yes
+    lychee_platform::android::is_night_mode().unwrap_or_else(|| app.config().ui_mode_night() == UiModeNight::Yes)
 }
 
 /// Android's lifecycle, as android-activity reports it (after Slint has handled the event).
