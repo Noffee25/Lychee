@@ -643,7 +643,9 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
    - macOS icons sit on a rounded tile, or recent macOS shows them in a grey square:
      `packaging/macos/make-icns.py` composes it from the logo.
    - Android: the version code is `major * 10000 + minor * 100 + patch` (Android refuses an update with a lower
-     one). The NDK is pinned in `release.yml` (`NDK_VERSION`); minSdk 26 (Android 8, for AAudio) and targetSdk 35
+     one). `release.yml` pins the NDK (`NDK_VERSION`), the platform and the build-tools (`ANDROID_PLATFORM`,
+     `ANDROID_BUILD_TOOLS_VERSION`, which `build-apk.sh` and Slint's build script read; without them both take the
+     newest installed, and GitHub's runners have several). minSdk 26 (Android 8, for AAudio) and targetSdk 35
      are set in `build-apk.sh`. Shared libraries are linked for 16 KB pages. Never lose or replace the release
      keystore: people would have to uninstall Lychee (and lose its library) to install the next version.
    - `hdiutil create` sometimes fails on GitHub's macOS runners ("Resource busy"); re-run the job. "No space

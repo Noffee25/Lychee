@@ -19,6 +19,9 @@
 #   ANDROID_KEYSTORE    the release keystore; with ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and
 #                       ANDROID_KEY_PASSWORD (defaults to the keystore password). Without it, the APK
 #                       is signed with a throwaway debug key, which can't update a release install.
+#   ANDROID_PLATFORM, ANDROID_BUILD_TOOLS_VERSION
+#                       the platform (android-35) and build-tools (35.0.0) to use instead of the newest
+#                       installed. Slint's build script reads the same two for its Java helper.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,8 +40,12 @@ fi
 export JAVA_HOME
 
 newest() { ls -1 "$1" 2>/dev/null | sort -V | tail -n1; }
-build_tools="$ANDROID_HOME/build-tools/$(newest "$ANDROID_HOME/build-tools")"
-platform="$(ls -1d "$ANDROID_HOME"/platforms/android-* 2>/dev/null | sort -V | tail -n1)"
+build_tools="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION:-$(newest "$ANDROID_HOME/build-tools")}"
+if [ -n "${ANDROID_PLATFORM:-}" ]; then
+    platform="$ANDROID_HOME/platforms/android-${ANDROID_PLATFORM#android-}"
+else
+    platform="$(ls -1d "$ANDROID_HOME"/platforms/android-* 2>/dev/null | sort -V | tail -n1)"
+fi
 android_jar="$platform/android.jar"
 ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$(newest "$ANDROID_HOME/ndk")}"
 toolchain="$(ls -1d "$ndk"/toolchains/llvm/prebuilt/* | head -n1)/bin"
