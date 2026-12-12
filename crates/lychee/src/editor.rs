@@ -275,12 +275,9 @@ impl EditorCtl {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let paths = if folder {
-                rfd::FileDialog::new().set_title("Open a folder in the tag editor").pick_folder().map(|p| vec![p])
+                crate::dialogs::pick_folder("Open a folder in the tag editor").map(|p| vec![p])
             } else {
-                rfd::FileDialog::new()
-                    .set_title("Add files to the tag editor")
-                    .add_filter("Audio", lychee_audio::SUPPORTED_EXTENSIONS)
-                    .pick_files()
+                crate::dialogs::pick_files("Add files to the tag editor", "Audio", lychee_audio::SUPPORTED_EXTENSIONS)
             };
             if let Some(paths) = paths.filter(|p| !p.is_empty()) {
                 let _ = tx.send(Msg::Picked { paths, add });
@@ -405,10 +402,11 @@ impl EditorCtl {
             EditorAction::AddPicture => {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let file = rfd::FileDialog::new()
-                        .set_title("Choose an image")
-                        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
-                        .pick_file();
+                    let file = crate::dialogs::pick_file(
+                        "Choose an image",
+                        "Images",
+                        &["jpg", "jpeg", "png", "webp", "gif", "bmp"],
+                    );
                     if let Some(bytes) = file.and_then(|f| std::fs::read(f).ok()) {
                         let _ = tx.send(Msg::PicturePicked(bytes));
                     }
@@ -428,11 +426,7 @@ impl EditorCtl {
                 let name = format!("{}.{}", picture.kind.label(), picture.extension());
                 let dir = self.selection.first().and_then(|&i| self.session.files()[i].path.parent().map(Path::to_path_buf));
                 std::thread::spawn(move || {
-                    let mut dialog = rfd::FileDialog::new().set_title("Save image").set_file_name(&name);
-                    if let Some(dir) = dir {
-                        dialog = dialog.set_directory(dir);
-                    }
-                    if let Some(path) = dialog.save_file() {
+                    if let Some(path) = crate::dialogs::save_file("Save image", &name, dir) {
                         if let Err(e) = std::fs::write(&path, &*picture.data) {
                             tracing::warn!("could not save {}: {e}", path.display());
                         }

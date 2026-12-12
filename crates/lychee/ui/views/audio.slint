@@ -188,7 +188,7 @@ component EqColumn inherits Rectangle {
 }
 
 // The equalizer: a grid from −12 to +12 dB, the curve the bands make, and a handle on each band.
-component EqGraph inherits Rectangle {
+export component EqGraph inherits Rectangle {
     in property <[EqBand]> bands;
     in property <string> curve;
     in property <string> area;

@@ -13,10 +13,17 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Everything in one folder: `config.toml`, `data/` and `cache/` (LYCHEE_HOME, and the app's
+    /// own folder on Android).
+    pub fn in_folder(home: &Path) -> Paths {
+        Paths { config_file: home.join("config.toml"), data_dir: home.join("data"), cache_dir: home.join("cache") }
+    }
+
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn discover() -> Paths {
         // LYCHEE_HOME keeps everything in one folder (portable installs, testing).
         if let Some(home) = std::env::var_os("LYCHEE_HOME").map(PathBuf::from) {
-            return Paths { config_file: home.join("config.toml"), data_dir: home.join("data"), cache_dir: home.join("cache") };
+            return Paths::in_folder(&home);
         }
         match ProjectDirs::from("", "", "Lychee") {
             Some(dirs) => Paths {

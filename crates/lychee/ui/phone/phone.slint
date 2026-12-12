@@ -1,0 +1,311 @@
+// Lychee on a phone: the "Flow" design for touch. Four tabs (Albums, Artists, Songs, Library) with
+// a mini player above them, Now Playing over everything, search, bottom sheets and Settings.
+// The Rust side is the desktop's controller: this window has the same globals as `app.slint`, and
+// exports the mini player and tray windows only so that code compiles (a phone never shows them).
+
+import "../fonts/Geist-Regular.ttf";
+import "../fonts/Geist-Medium.ttf";
+import "../fonts/Geist-SemiBold.ttf";
+import "../fonts/Geist-Bold.ttf";
+import "../fonts/GeistMono-Regular.ttf";
+import "../fonts/GeistMono-Medium.ttf";
+
+import { Palette } from "std-widgets.slint";
+import { Theme, ThemeColors } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppState, Player, Actions } from "../state.slint";
+import { Editor } from "../editor-state.slint";
+import { MiniWindow } from "../mini.slint";
+import { TrayWindow } from "../tray.slint";
+import { Phone } from "kit.slint";
+import { AlbumGridPage, ArtistsPage, ListPage, LibraryPage, GenresPage, AlbumPage, ArtistPage } from "library.slint";
+import { MiniPlayer, NowPlaying } from "player.slint";
+import { Sheets, NameDialog } from "sheets.slint";
+import { SearchPage } from "search.slint";
+import { SettingsPage, AudioPage, Welcome } from "settings.slint";
+
+export { AppState, Player, Actions, Theme, ThemeColors, Icons, MiniWindow, TrayWindow, Editor, Phone }
+
+component NavTab inherits Rectangle {
+    in property <string> key;
+    in property <string> label;
+    in property <image> icon;
+    property <bool> active: Phone.tab == root.key;
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 60px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.active ? Theme.accent.with-alpha(0.16) : ta.pressed ? Theme.text.with-alpha(0.07) : transparent;
+                animate background { duration: Theme.medium; }
+                Image {
+                    source: root.icon;
+                    colorize: root.active ? Theme.accent : Theme.text-2;
+                    width: 22px;
+                    height: 22px;
+                }
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: root.active ? 650 : 500;
+            color: root.active ? Theme.text : Theme.text-2;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => { Actions.open-tab(root.key); }
+    }
+}
+
+component NavBar inherits Rectangle {
+    height: Phone.nav-height + Phone.bottom;
+    background: Theme.side;
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        y: 0px;
+        height: Phone.nav-height;
+        padding-left: 6px;
+        padding-right: 6px;
+        NavTab {
+            key: "albums";
+            label: "Albums";
+            icon: Icons.disc;
+        }
+        NavTab {
+            key: "artists";
+            label: "Artists";
+            icon: Icons.user;
+        }
+        NavTab {
+            key: "songs";
+            label: "Songs";
+            icon: Icons.music;
+        }
+        NavTab {
+            key: "library";
+            label: "Library";
+            icon: Icons.library;
+        }
+    }
+}
+
+// A message at the bottom, with an optional button ("Undo", "Open"). Long messages wrap.
+component PhoneToast inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    in property <length> limit;
+    callback action-clicked();
+    width: Math.min(root.limit, row.preferred-width);
+    height: row.preferred-height;
+    border-radius: 24px;
+    background: Theme.dark ? #F4F4F5 : #18181B;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000060;
+    row := HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: 20px;
+        padding-right: root.action != "" ? 6px : 20px;
+        padding-top: 13px;
+        padding-bottom: 13px;
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            font-size: 14.5px;
+            font-weight: 500;
+            color: Theme.dark ? #0B0B0D : #F4F4F5;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        if root.action != "": Rectangle {
+            width: action-text.preferred-width + 24px;
+            height: 38px;
+            border-radius: 19px;
+            background: action-ta.pressed ? (Theme.dark ? #0B0B0D18 : #F4F4F520) : transparent;
+            action-text := Text {
+                text: root.action;
+                font-size: 14.5px;
+                font-weight: 700;
+                color: Theme.dark ? Theme.accent.darker(0.25) : Theme.accent.brighter(0.2);
+            }
+            action-ta := TouchArea {
+                clicked => { root.action-clicked(); }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Lychee";
+    icon: @image-url("../icons/logo.svg");
+    preferred-width: 412px;
+    preferred-height: 915px;
+    background: Theme.bg;
+    default-font-family: "Geist";
+    default-font-size: 14px;
+    forward-focus: keys;
+
+    property <bool> dark: Theme.dark;
+    property <string> page: AppState.page;
+    property <bool> player-open: Phone.player-open;
+    property <bool> overlay: AppState.palette-open || Phone.dialog != "";
+    // The first screen, until there is music (Settings stays reachable from it).
+    property <bool> welcome: AppState.needs-music-access
+        || (AppState.count-songs == "" && AppState.page != "settings" && AppState.page != "audio");
+
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed safe-area-insets => { root.sync-insets(); }
+    changed virtual-keyboard-size => { Phone.keyboard = root.virtual-keyboard-size.height; }
+    // The bottom bar lights the tab a page belongs to; pages opened from a tab keep it lit.
+    changed page => {
+        if (root.page == "albums" || root.page == "artists" || root.page == "songs" || root.page == "library") {
+            Phone.tab = root.page;
+        }
+    }
+    changed player-open => {
+        if (!root.player-open) {
+            Phone.player-view = "art";
+        }
+    }
+    // Give the keys back to the window when search or a dialog closes.
+    changed overlay => {
+        if (!root.overlay) {
+            keys.focus();
+        }
+    }
+    init => {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+        root.sync-insets();
+    }
+
+    function sync-insets() {
+        Phone.safe-top = root.safe-area-insets.top;
+        Phone.safe-bottom = root.safe-area-insets.bottom;
+        Phone.safe-left = root.safe-area-insets.left;
+        Phone.safe-right = root.safe-area-insets.right;
+    }
+
+    public function focus-shortcuts() {
+        keys.focus();
+    }
+
+    // Back (Android's gesture or button; Esc on a desktop): close what's on top, then go back
+    // through the pages, and finally leave Lychee playing in the background.
+    function back() {
+        if (Phone.dialog != "") {
+            Phone.dialog = "";
+        } else if (Phone.sheet != "") {
+            Phone.sheet = "";
+        } else if (AppState.palette-open) {
+            AppState.palette-open = false;
+        } else if (Phone.player-open) {
+            if (Phone.player-view != "art") {
+                Phone.player-view = "art";
+            } else {
+                Phone.player-open = false;
+            }
+        } else if (AppState.can-go-back) {
+            Actions.go-back();
+        } else {
+            Actions.leave-app();
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Back || event.text == Key.Escape) {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            x: Phone.safe-left;
+            width: parent.width - Phone.safe-left - Phone.safe-right;
+            // Pages appear once the controller is listening: grid pages report their column count
+            // from `init`, which went nowhere when it ran inside AppWindow::new().
+            if Phone.ready: Rectangle {
+                if AppState.page == "albums" || AppState.page == "recent" || AppState.page == "genre": AlbumGridPage { }
+                if AppState.page == "artists": ArtistsPage { }
+                if AppState.page == "songs" || AppState.page == "favorites" || AppState.page == "playlist" || AppState.page == "history": ListPage { }
+                if AppState.page == "library": LibraryPage { }
+                if AppState.page == "genres": GenresPage { }
+                if AppState.page == "album": AlbumPage { }
+                if AppState.page == "artist": ArtistPage { }
+                if AppState.page == "settings": SettingsPage { }
+                if AppState.page == "audio": AudioPage { }
+            }
+
+            if Player.now.has-track: MiniPlayer {
+                x: 8px;
+                y: parent.height - Phone.bottom - Phone.nav-height - self.height - 8px;
+                width: parent.width - 16px;
+            }
+            NavBar {
+                x: 0px;
+                y: parent.height - self.height;
+                width: parent.width;
+            }
+        }
+
+        if root.welcome: Welcome {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+        }
+
+        now-playing := NowPlaying {
+            x: 0px;
+            y: Phone.player-open ? self.pull : parent.height;
+            width: parent.width;
+            height: parent.height;
+            visible: Phone.player-open || self.y < parent.height;
+            animate y { duration: self.pulling ? 0ms : 340ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+
+        if AppState.palette-open: SearchPage {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            close => { AppState.palette-open = false; }
+        }
+
+        if Phone.sheet != "": Sheets {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+        }
+
+        if AppState.toast != "": PhoneToast {
+            limit: parent.width - 32px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - Phone.bottom - (Phone.player-open ? 24px : Phone.nav-height + (Player.now.has-track ? Phone.mini-height + 20px : 12px)) - self.height;
+            text: AppState.toast;
+            action: AppState.toast-action;
+            action-clicked => { Actions.toast-action(); }
+        }
+
+        if Phone.dialog != "": NameDialog {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+        }
+    }
+}

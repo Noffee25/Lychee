@@ -34,7 +34,7 @@ use crate::models::LazyModel;
 use crate::palette::{self, Command, Entry};
 use crate::settings::{Paths, ScrobbleArtist, Settings, ThemeMode};
 use crate::themes;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 use crate::tray::TrayCommand;
 use crate::{
     Actions, AlbumCard, AlbumHeader, AlbumRow, AppState, AppWindow, ArtistCard, Choice, EqBand, GenreCard, GenreRow, Icons,
@@ -141,13 +141,39 @@ pub enum Action {
     MainFocused,
     StartWindowDrag,
     OpenUrl(String),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     OpenPaths(Vec<PathBuf>),
     SystemThemeChanged(bool),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     MainWindowClosed,
     Editor(EditorAction),
     EditPaths(Vec<PathBuf>),
     QuitSave,
     QuitDiscard,
+    /// Phone: switch to a tab ("albums", "artists", "songs", "library"). Tabs don't pile up in the
+    /// back history: Back goes through the pages opened from the tab, then to Albums.
+    OpenTab(String),
+    /// Phone: Back with nowhere left to go. Lychee goes to the background and keeps playing.
+    LeaveApp,
+    /// Phone: ask for access to the music on the device.
+    RequestMusicAccess,
+    /// Phone: open the system's "All files access" screen (for cover images and lyrics files).
+    RequestAllFilesAccess,
+    /// Whether Lychee may read music (Android), and the folder to start the library with.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    MusicAccess { granted: bool, default_folder: Option<PathBuf> },
+    /// Whether Lychee may read every file (Android 11 and later): cover images and lyrics files.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    AllFilesAccess(bool),
+    /// A folder to add to the library (from Android's folder picker).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    AddFolderPath(PathBuf),
+    /// The folder picked can't be read by path (a cloud provider's, say).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    FolderNotReadable,
+    /// The app went out of sight (`true`) or came back (Android).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Background(bool),
 }
 
 /// Serialises actions into the app, tolerating re-entrant callbacks.
@@ -275,6 +301,10 @@ macro_rules! wire_actions {
         a.on_quit({ let d = d.clone(); move || d.dispatch(Action::Quit) });
         a.on_start_window_drag({ let d = d.clone(); move || d.dispatch(Action::StartWindowDrag) });
         a.on_open_url({ let d = d.clone(); move |u| d.dispatch(Action::OpenUrl(u.into())) });
+        a.on_open_tab({ let d = d.clone(); move |t| d.dispatch(Action::OpenTab(t.into())) });
+        a.on_leave_app({ let d = d.clone(); move || d.dispatch(Action::LeaveApp) });
+        a.on_request_music_access({ let d = d.clone(); move || d.dispatch(Action::RequestMusicAccess) });
+        a.on_request_all_files_access({ let d = d.clone(); move || d.dispatch(Action::RequestAllFilesAccess) });
     }};
 }
 
@@ -308,6 +338,8 @@ enum Page {
     /// Settings → Audio.
     Audio,
     Editor,
+    /// The phone's Library tab: Favorites, playlists, genres and the like.
+    Library,
 }
 
 impl Page {
@@ -327,6 +359,7 @@ impl Page {
             Page::Settings => "settings",
             Page::Audio => "audio",
             Page::Editor => "editor",
+            Page::Library => "library",
         }
     }
 }
@@ -494,7 +527,7 @@ pub struct App {
     /// Start the tray once the main window exists (it matters whether that is a Wayland one).
     tray_pending: bool,
     /// Wayland: a token from the tray, for the main window once `show` has made it again.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     pending_activation: Option<(String, Instant)>,
     wayland: Option<bool>,
     dispatcher: std::rc::Weak<Dispatcher>,
@@ -569,6 +602,7 @@ pub struct App {
     /// Measure again when the running measurement ends (it was asked for while one ran).
     loudness_again: bool,
     loudness_progress: Option<(usize, usize)>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     folder_tx: Sender<PathBuf>,
     folder_rx: Receiver<PathBuf>,
     devices_rx: Receiver<Vec<String>>,
@@ -619,7 +653,7 @@ impl App {
             mini_helper_failed: false,
             tray: Default::default(),
             tray_pending: false,
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
             pending_activation: None,
             wayland: None,
             dispatcher: Rc::downgrade(dispatcher),
@@ -745,6 +779,7 @@ impl App {
                     "settings" => Page::Settings,
                     "audio" => Page::Audio,
                     "editor" => Page::Editor,
+                    "library" => Page::Library,
                     _ => Page::Albums,
                 };
                 self.show_page(p, true);
@@ -763,6 +798,68 @@ impl App {
                 if let Some(next) = self.forward.pop() {
                     self.remember_page();
                     self.show_page(next, false);
+                }
+            }
+            Action::OpenTab(tab) => {
+                let page = match tab.as_str() {
+                    "artists" => Page::Artists,
+                    "songs" => Page::Songs,
+                    "library" => Page::Library,
+                    _ => Page::Albums,
+                };
+                self.history.clear();
+                self.forward.clear();
+                // Back from another tab leads to Albums, and from Albums out of the app.
+                if page != Page::Albums {
+                    self.history.push(Page::Albums);
+                }
+                self.show_page(page, false);
+            }
+            Action::LeaveApp => {
+                #[cfg(target_os = "android")]
+                lychee_platform::android::move_to_back();
+            }
+            Action::RequestMusicAccess => {
+                #[cfg(target_os = "android")]
+                lychee_platform::android::request_music_access();
+            }
+            Action::RequestAllFilesAccess => {
+                #[cfg(target_os = "android")]
+                lychee_platform::android::request_all_files_access();
+            }
+            Action::MusicAccess { granted, default_folder } => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.global::<AppState>().set_needs_music_access(!granted);
+                }
+                // The first time: start with the shared Music folder.
+                if granted && self.library.folders().is_empty() {
+                    if let Some(folder) = default_folder.filter(|f| f.is_dir()) {
+                        self.add_folder_path(folder);
+                    }
+                }
+            }
+            Action::AllFilesAccess(granted) => {
+                let before = self.ui.upgrade().is_some_and(|ui| ui.global::<AppState>().get_all_files_access());
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.global::<AppState>().set_all_files_access(granted);
+                }
+                // Covers and lyrics files can be read now: look again.
+                if granted && !before && !self.library.folders().is_empty() {
+                    self.start_scan();
+                }
+            }
+            Action::AddFolderPath(path) => self.add_folder_path(path),
+            Action::FolderNotReadable => {
+                self.toast("Lychee can't read that folder. Choose one on this phone or its SD card.");
+            }
+            Action::Background(hidden) => {
+                if hidden {
+                    self.save_session();
+                    if self.settings_dirty {
+                        self.settings.save(&self.paths.config_file);
+                        self.settings_dirty = false;
+                        self.last_settings_save = Instant::now();
+                    }
                 }
             }
             Action::OpenAlbum(handle) => {
@@ -1229,13 +1326,7 @@ impl App {
         }
         self.poll_tray();
         while let Ok(folder) = self.folder_rx.try_recv() {
-            match self.library.add_folder(&folder) {
-                Ok(()) => {
-                    self.update_settings_ui();
-                    self.start_scan();
-                }
-                Err(e) => self.toast(&format!("Could not add the folder: {e}")),
-            }
+            self.add_folder_path(folder);
         }
         if let Ok(devices) = self.devices_rx.try_recv() {
             self.devices = devices;
@@ -1446,6 +1537,7 @@ impl App {
                 album_artist: track.album_artist.clone(),
                 duration_ms: track.duration_ms,
                 art_path,
+                liked: track.liked,
             }));
             m.seeked(position_ms);
         }
@@ -1641,6 +1733,23 @@ impl App {
         self.save_session();
     }
 
+    /// Add a folder to the library and scan it.
+    fn add_folder_path(&mut self, folder: PathBuf) {
+        match self.library.add_folder(&folder) {
+            Ok(()) => {
+                self.update_settings_ui();
+                self.start_scan();
+            }
+            Err(e) => self.toast(&format!("Could not add the folder: {e}")),
+        }
+    }
+
+    /// Whether music is playing (not paused or stopped).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn is_playing(&self) -> bool {
+        self.status == PlaybackStatus::Playing
+    }
+
     fn on_media_action(&mut self, action: MediaAction) {
         match action {
             MediaAction::Play => {
@@ -1668,6 +1777,7 @@ impl App {
                 Repeat::All => RepeatMode::All,
                 Repeat::One => RepeatMode::One,
             }),
+            MediaAction::ToggleLike => self.handle(Action::ToggleLikeCurrent),
             MediaAction::Raise => self.handle(Action::RaiseMain),
             MediaAction::Quit => {
                 self.shutdown();
@@ -1789,6 +1899,9 @@ impl App {
         if self.current.as_ref().is_some_and(|c| c.id == id) {
             self.current = self.library.index().track(id);
             self.update_now_playing();
+            if let Some(m) = &self.media {
+                m.set_liked(liked);
+            }
         }
         if self.settings.lastfm.love_sync && self.settings.lastfm_session().is_some() {
             let artist = scrobble_artist(&track, self.settings.lastfm.artist).to_string();
@@ -1891,12 +2004,18 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        let tx = self.folder_tx.clone();
-        std::thread::spawn(move || {
-            if let Some(folder) = rfd::FileDialog::new().set_title("Add a music folder").pick_folder() {
-                let _ = tx.send(folder);
-            }
-        });
+        // Android: the system's folder picker; the choice comes back as an event (`tick`).
+        #[cfg(target_os = "android")]
+        lychee_platform::android::pick_folder();
+        #[cfg(not(target_os = "android"))]
+        {
+            let tx = self.folder_tx.clone();
+            std::thread::spawn(move || {
+                if let Some(folder) = crate::dialogs::pick_folder("Add a music folder") {
+                    let _ = tx.send(folder);
+                }
+            });
+        }
     }
 
     fn start_scan(&mut self) {
@@ -2450,6 +2569,10 @@ impl App {
         let mut items = Vec::with_capacity(results.len());
         self.palette_entries.clear();
         for (section, entry) in results {
+            // The phone's search finds music; its commands are buttons elsewhere.
+            if cfg!(phone_ui) && matches!(entry, Entry::Command(_) | Entry::AddToPlaylist(_)) {
+                continue;
+            }
             let mut item = PaletteItem { section: section.into(), ..Default::default() };
             match &entry {
                 Entry::Album(id) => {
@@ -2840,7 +2963,7 @@ impl App {
                 self.set_track_list(recent.iter().map(|t| t.id).collect(), true);
             }
             Page::Settings | Page::Audio => self.update_settings_ui(),
-            Page::Editor => {}
+            Page::Editor | Page::Library => {}
         }
     }
 
@@ -2936,6 +3059,11 @@ impl App {
             Some(img) => (img, true),
             None => (Image::default(), false),
         };
+        // The phone's sheets show the album small: the header's cover would sparkle there.
+        #[cfg(phone_ui)]
+        let small_cover = album.artwork.as_deref().and_then(|k| self.images.get_now(k, Size::SHEET)).unwrap_or_default();
+        #[cfg(not(phone_ui))]
+        let small_cover = Image::default();
         let mut meta = Vec::new();
         if let Some(y) = album.year {
             meta.push(y.to_string());
@@ -2965,8 +3093,9 @@ impl App {
                 id: handle,
                 title: album.title.clone().into(),
                 artist: album.artist.clone().into(),
-                meta: format!("· {}", meta.join(" · ")).into(),
+                meta: meta.join(" · ").into(),
                 cover,
+                small_cover,
                 has_cover,
                 seed: seed_color(&album.title),
                 tags: ModelRc::new(VecModel::from(tags.into_iter().map(SharedString::from).collect::<Vec<_>>())),
@@ -3475,6 +3604,9 @@ impl App {
 
     fn apply_theme(&mut self) {
         let theme = self.theme();
+        // Dark status bar icons on a light theme, light ones on a dark theme.
+        #[cfg(target_os = "android")]
+        lychee_platform::android::set_light_system_bars(!theme.dark);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<Theme>().set_colors(theme.slint_colors());
             let dark_id = themes::get(&self.settings.dark_theme, true).id;
@@ -3533,6 +3665,10 @@ impl App {
             None
         };
         let rgb = themes::readable_accent(playing_rgb.unwrap_or(theme_def.accent), theme_def);
+        // Android tints the playing notification with it.
+        if let Some(m) = &self.media {
+            m.set_accent(rgb);
+        }
         if let Some(mini) = &self.mini {
             mini.global::<Theme>().set_accent(rgb_color(rgb));
             mini.global::<Theme>().set_on_accent(themes::on_accent(rgb));
@@ -3600,6 +3736,10 @@ impl App {
     }
 
     fn open_mini(&mut self) {
+        // A phone shows one window: the player is a sheet over the main one there.
+        if cfg!(target_os = "android") {
+            return;
+        }
         if self.mini_helper.is_some() || self.mini.as_ref().is_some_and(|m| m.window().is_visible()) {
             return;
         }
@@ -3682,8 +3822,7 @@ impl App {
             // completely; `RaiseMain` maps it again.
             let _ = ui.hide();
         } else {
-            use slint::winit_030::WinitWindowAccessor;
-            ui.window().with_winit_window(|w| w.set_minimized(true));
+            mini::minimize(ui.window());
         }
     }
 
@@ -3708,25 +3847,21 @@ impl App {
         // Wayland can't un-minimise or focus a window from the app; there the main window was
         // hidden instead and `show` maps it again.
         if !wayland {
-            use slint::winit_030::WinitWindowAccessor;
-            ui.window().with_winit_window(|w| {
-                w.set_minimized(false);
-                w.focus_window();
-            });
+            mini::restore_and_focus(ui.window());
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if let Some(token) = token.filter(|_| wayland) {
             if !self.activate_main(&token) {
                 // `show` makes the window again on the next turn of the event loop.
                 self.pending_activation = Some((token, Instant::now()));
             }
         }
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
         let _ = token;
     }
 
     /// Hand the compositor the token for the main window. False if the window isn't there yet.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     fn activate_main(&self, token: &str) -> bool {
         use slint::winit_030::WinitWindowAccessor;
         use slint::winit_030::winit::raw_window_handle::{
@@ -3757,12 +3892,14 @@ impl App {
     // Tray
 
     /// Put Lychee's icon in the tray (unless it's turned off), as soon as the main window exists.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn start_tray(&mut self) {
         self.tray_pending = self.settings.tray_icon;
     }
 
     /// Closing the main window hides it instead of quitting: closing to the tray is on, and a
     /// tray shows the icon that brings the window back.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn closes_to_tray(&self) -> bool {
         self.settings.tray_icon && self.settings.close_to_tray && self.tray.shown() == Some(true)
     }
@@ -3790,7 +3927,7 @@ impl App {
                 self.sync_helpers();
             }
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             for command in self.tray.poll() {
                 match command {
@@ -3835,10 +3972,16 @@ impl App {
 
     /// Whether the main window is a Wayland one; `None` until the window exists.
     fn main_window_wayland(&self) -> Option<bool> {
-        use slint::winit_030::WinitWindowAccessor;
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let ui = self.ui.upgrade()?;
-        ui.window().with_winit_window(|w| w.window_handle().is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_))))
+        #[cfg(not(target_os = "android"))]
+        {
+            use slint::winit_030::WinitWindowAccessor;
+            use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let ui = self.ui.upgrade()?;
+            ui.window()
+                .with_winit_window(|w| w.window_handle().is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_))))
+        }
+        #[cfg(target_os = "android")]
+        Some(false)
     }
 
     /// A click on the icon opens the drop-down, or closes it.
@@ -3994,6 +4137,7 @@ impl App {
     }
 
     /// Drive the UI from a script; used by headless screenshots (`screenshot.rs`).
+    #[cfg(not(target_os = "android"))]
     pub fn run_scene(&mut self, step: &str) {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         let find_album = |app: &App, title: &str| {
@@ -4215,7 +4359,56 @@ impl App {
             "editor-quit" => {
                 self.request_close();
             }
+            #[cfg(phone_ui)]
+            "phone" => self.phone_scene(arg),
             _ => tracing::warn!("unknown scene step {step}"),
+        }
+    }
+
+    /// Screenshot steps for the phone interface: `phone:player` (Now Playing; `=lyrics` or `=queue`
+    /// for those views), `phone:tab=artists`, `phone:sheet=track:N` (the Nth song listed),
+    /// `phone:sheet=album` (the open album, or the first in the grid), `phone:sheet=now|playlist|add`,
+    /// `phone:dialog=new-playlist` and `phone:access` (the first screen, asking for music).
+    #[cfg(all(phone_ui, not(target_os = "android")))]
+    fn phone_scene(&mut self, arg: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let phone = ui.global::<crate::Phone>();
+        let state = ui.global::<AppState>();
+        let (what, value) = arg.split_once('=').unwrap_or((arg, ""));
+        match what {
+            "player" => {
+                phone.set_player_open(true);
+                phone.set_player_view(if value.is_empty() { "art".into() } else { value.into() });
+            }
+            "tab" => self.handle(Action::OpenTab(value.into())),
+            "sheet" => match value.split_once(':') {
+                Some(("track", n)) => {
+                    let n = n.parse::<usize>().unwrap_or(0);
+                    let album = self.page.key() == "album";
+                    let rows = if album { state.get_album_tracks() } else { state.get_tracks() };
+                    if let Some(row) = rows.row_data(n) {
+                        let context = if album { "album" } else { "list" };
+                        phone.invoke_open_track(row, context.into(), self.page.key() == "playlist");
+                    }
+                }
+                _ if value == "album" => {
+                    let card = if self.page.key() == "album" {
+                        let a = state.get_album();
+                        AlbumCard { id: a.id, title: a.title, artist: a.artist, cover: a.small_cover, has_cover: a.has_cover, seed: a.seed, ..Default::default() }
+                    } else {
+                        state.get_album_rows().row_data(0).and_then(|r| r.items.row_data(0)).unwrap_or_default()
+                    };
+                    phone.invoke_open_album(card);
+                }
+                _ if value == "add" => {
+                    let id = self.current.as_ref().map_or(0, |t| t.id as i32);
+                    phone.invoke_add_to_playlist("track".into(), id);
+                }
+                _ => phone.set_sheet(value.into()),
+            },
+            "dialog" => phone.set_dialog(value.into()),
+            "access" => state.set_needs_music_access(value != "0"),
+            _ => tracing::warn!("unknown phone scene step {arg}"),
         }
     }
 

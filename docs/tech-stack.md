@@ -25,6 +25,7 @@ required attribution in Settings → About. Everything below targets **Linux (Wa
 | Windows media controls | **SMTC** via the **windows** crate | Media keys, volume flyout, lock screen |
 | macOS media controls | **Now Playing** (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`) via **objc2-media-player** | Media keys, Control Center, headphone remotes |
 | Tray icon | Built in: XEmbed and StatusNotifierItem on **x11rb** and **zbus** (Linux), `Shell_NotifyIconW` via **windows** (Windows), `NSStatusItem` via **objc2-app-kit** (macOS) | The drop-down opens under the icon, so the icon has to report where it is and get single clicks. ksni (StatusNotifierItem only) gets just double clicks on GNOME; tray-icon brings GTK on Linux. These crates were already in the tree |
+| Android | Slint's **android-activity** backend (Skia renderer) in a `NativeActivity`, plus a little Java (no AndroidX) for the media session and notification, called through **jni-sys** | The same Rust app and controller; only the window (`ui/phone/`) differs. The APK is built without Gradle (`aapt2`, `javac`, `d8`, `apksigner`) |
 | Notifications | **notify-rust** | |
 | Plumbing | tracing, thiserror/anyhow, serde + toml, directories, crossbeam-channel, interprocess (single instance), rfd (file dialogs) | |
 | Packaging | Flatpak + AppImage (+ .deb/.rpm); MSI or NSIS on Windows; GitHub Actions CI | |
@@ -193,8 +194,13 @@ Avoid **souvlaki**, the usual cross-platform media-controls crate. It has been u
   on macOS. ksni and tray-icon weren't needed.
 - `rfd` (file dialogs via XDG portals, with a zenity fallback), `directories`, `toml 1`, `tracing`
   (+ `tracing-subscriber` with its `Targets` filter)
+- Android: Slint's `backend-android-activity-06` (android-activity 0.6, `NativeActivity`, Skia from rust-skia's
+  prebuilt binaries), cpal's AAudio output, and `jni-sys` + `ndk-context` (both already brought by the `ndk`
+  crate) to reach the Java side: `MediaSession`, `Notification.MediaStyle`, a foreground service, audio focus.
+  Plain framework APIs only, so the APK needs no AndroidX, no Gradle and no Kotlin.
 - Packaging: `.deb`, `.rpm` and a `.tar.xz` with `install.sh` for Linux; an Inno Setup installer and a
   portable zip for Windows; for macOS a universal `Lychee.app` (Apple silicon + Intel, macOS 11+), signed ad
-  hoc, in a `.dmg`. All built by `.github/workflows/release.yml`.
+  hoc, in a `.dmg`; an APK for Android 8+ (64-bit ARM), signed with the project's release key. All built by
+  `.github/workflows/release.yml`.
 - A November 2026 audit trimmed the Linux build from 512 to 457 crates without dropping features. See
   "Dependencies" in `CLAUDE.md` for what was removed and what was kept on purpose.

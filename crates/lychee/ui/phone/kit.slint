@@ -1,0 +1,569 @@
+// The phone interface's own state and building blocks. Colours, type and covers come from the
+// desktop's theme and widgets, so the phone looks like the same app.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppState, Actions, Player, TrackRow, AlbumCard, AlbumRow } from "../state.slint";
+import { Cover, PlayingBars } from "../widgets.slint";
+
+// What only the phone keeps: the tab, the Now Playing screen, bottom sheets, dialogs, and the
+// space the system bars and the keyboard take.
+export global Phone {
+    // Set by Rust once the callbacks are wired; pages are only made after that.
+    in-out property <bool> ready;
+    // The tab lit in the bottom bar. Pages opened from a tab keep it lit.
+    in-out property <string> tab: "albums";
+    // Now Playing covers the screen; the middle shows the artwork, the lyrics or the queue.
+    in-out property <bool> player-open;
+    in-out property <string> player-view: "art";
+    // A bottom sheet: "" (none), "track", "album", "now", "add-to-playlist", "playlist".
+    in-out property <string> sheet;
+    in-out property <TrackRow> sheet-track;
+    // Where the sheet's song is listed: "album" or "list" (as in Actions.play-from), and whether
+    // that list is a playlist (for "Remove from this playlist").
+    in-out property <string> sheet-context;
+    in-out property <bool> sheet-in-playlist;
+    in-out property <AlbumCard> sheet-album;
+    // What "Add to playlist" adds: "track" or "album", and its id.
+    in-out property <string> add-what;
+    in-out property <int> add-id;
+    // A dialog with a text field: "" (none), "new-playlist" or "rename-playlist".
+    in-out property <string> dialog;
+    // The system bars and the on-screen keyboard (the window sets these).
+    in-out property <length> safe-top;
+    in-out property <length> safe-bottom;
+    in-out property <length> safe-left;
+    in-out property <length> safe-right;
+    in-out property <length> keyboard;
+    // Desktop screenshots of the phone interface pretend there are system bars (see CLAUDE.md).
+    in-out property <length> fake-top;
+    in-out property <length> fake-bottom;
+    out property <length> top: Math.max(safe-top, fake-top);
+    out property <length> bottom: Math.max(safe-bottom, fake-bottom);
+    out property <length> side: 20px;
+    out property <length> nav-height: 62px;
+    out property <length> mini-height: 64px;
+    // Room at the end of a scrolling page, so its last row clears the mini player and the tabs.
+    out property <length> page-end: bottom + nav-height + (Player.now.has-track ? mini-height + 10px : 0px) + 20px;
+    // Album grids: two columns on a phone held upright, more across a wider screen.
+    out property <length> gap: 16px;
+    public pure function columns(width: length) -> int {
+        return Math.max(2, Math.floor((width - 2 * side + gap) / (150px + gap)));
+    }
+    public pure function tile-width(width: length, columns: int) -> length {
+        return (width - 2 * side - (columns - 1) * gap) / Math.max(1, columns);
+    }
+    public function open-track(track: TrackRow, context: string, in-playlist: bool) {
+        sheet-track = track;
+        // An album page's rows leave out what the page shows: its artist and cover.
+        if (context == "album") {
+            if (track.artist == "") {
+                sheet-track.artist = AppState.album.artist;
+            }
+            if (!track.has-cover) {
+                sheet-track.cover = AppState.album.small-cover;
+                sheet-track.has-cover = AppState.album.has-cover;
+            }
+        }
+        sheet-context = context;
+        sheet-in-playlist = in-playlist;
+        sheet = "track";
+    }
+    public function open-album(card: AlbumCard) {
+        sheet-album = card;
+        sheet = "album";
+    }
+    public function add-to-playlist(what: string, id: int) {
+        add-what = what;
+        add-id = id;
+        sheet = "add-to-playlist";
+    }
+}
+
+// A touch area that also reports a long press (held still for a moment). Inside a scrolling list
+// a drag scrolls instead and cancels both.
+export component PressArea inherits TouchArea {
+    callback tapped();
+    callback long-pressed();
+    property <bool> long-done;
+    property <bool> still: Math.abs(self.mouse-x - self.pressed-x) < 12px && Math.abs(self.mouse-y - self.pressed-y) < 12px;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) {
+            root.long-done = false;
+        }
+    }
+    clicked => {
+        if (!root.long-done) {
+            root.tapped();
+        }
+    }
+    Timer {
+        interval: 450ms;
+        running: root.pressed && root.still && !root.long-done;
+        triggered => {
+            root.long-done = true;
+            root.long-pressed();
+        }
+    }
+}
+
+// A round icon button sized for a finger (44 px, as the platform guidelines ask).
+export component TapIcon inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 22px;
+    in property <length> size: 44px;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <color> ink: !root.enabled ? Theme.text-3 : root.active ? Theme.accent : Theme.text;
+    callback clicked();
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.pressed && root.enabled ? Theme.text.with-alpha(0.10) : transparent;
+    animate background { duration: Theme.fast; }
+    Image {
+        source: root.icon;
+        colorize: root.ink;
+        width: root.icon-size;
+        height: root.icon-size;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A pill button sized for a finger. `primary` fills it with the accent.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> other-text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <length> pill-height: 46px;
+    callback clicked();
+    property <color> ink: !root.enabled ? Theme.text-3 : root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+    height: root.pill-height;
+    border-radius: root.pill-height / 2;
+    background: root.primary && root.enabled ? (ta.pressed ? Theme.accent.darker(0.12) : Theme.accent)
+        : ta.pressed && root.enabled ? Theme.pressed : Theme.surface-2;
+    border-width: root.primary && root.enabled ? 0px : 1px;
+    border-color: root.danger && root.enabled ? Theme.danger.with-alpha(0.5) : Theme.border-2;
+    animate background { duration: Theme.fast; }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        alignment: center;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        if root.has-icon: Image {
+            source: root.icon;
+            colorize: root.ink;
+            width: 18px;
+            height: 18px;
+        }
+        Text {
+            text: root.text;
+            min-width: other.preferred-width;
+            color: root.ink;
+            font-size: 15px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    other := Text {
+        visible: false;
+        text: root.other-text;
+        font-size: 15px;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The bar at the top of every page: a back button on pages opened from a tab, the page's title
+// once its big title has scrolled away, and buttons on the right (its children).
+export component TopBar inherits Rectangle {
+    in property <string> title;
+    in property <bool> scrolled;
+    in property <bool> back;
+    height: Phone.top + 56px;
+    background: root.scrolled ? Theme.bg : Theme.bg.transparentize(100%);
+    animate background { duration: Theme.medium; }
+    if root.scrolled: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        y: Phone.top;
+        height: 56px;
+        padding-left: root.back ? 6px : Phone.side;
+        padding-right: 6px;
+        spacing: 2px;
+        cross-axis-alignment: center;
+        if root.back: TapIcon {
+            icon: Icons.chev-l;
+            icon-size: 24px;
+            clicked => { Actions.go-back(); }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            font-size: 17px;
+            font-weight: 650;
+            color: root.scrolled ? Theme.text : Theme.text.transparentize(100%);
+            overflow: elide;
+            vertical-alignment: center;
+            animate color { duration: Theme.medium; }
+        }
+        @children
+    }
+}
+
+// The big title at the top of a page (it scrolls with the page).
+export component PageTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    padding-left: Phone.side;
+    padding-right: Phone.side;
+    padding-top: 2px;
+    padding-bottom: 14px;
+    spacing: 3px;
+    Text {
+        text: root.title;
+        font-size: 32px;
+        font-weight: 750;
+        letter-spacing: -0.8px;
+        color: Theme.text;
+        overflow: elide;
+    }
+    if root.subtitle != "": Text {
+        text: root.subtitle;
+        font-size: 13px;
+        color: Theme.text-3;
+        overflow: elide;
+    }
+}
+
+// A heading inside a page ("Playlists", "Most played"), with an optional button on the right.
+export component SectionHeading inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> action;
+    callback action-clicked();
+    padding-left: Phone.side;
+    padding-right: Phone.side - 8px;
+    height: 48px;
+    cross-axis-alignment: center;
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+        color: Theme.text;
+        overflow: elide;
+    }
+    if root.action != "": Rectangle {
+        width: action-text.preferred-width + 20px;
+        height: 36px;
+        border-radius: 18px;
+        background: action-ta.pressed ? Theme.text.with-alpha(0.08) : transparent;
+        action-text := Text {
+            text: root.action;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.accent;
+        }
+        action-ta := TouchArea {
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
+// Choices in a row that scrolls sideways when they don't fit (sort orders).
+export component Chips inherits Flickable {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback changed(int);
+    height: 38px;
+    content-height: 38px;
+    content-width: row.preferred-width;
+    interactive: row.preferred-width > self.width;
+    row := HorizontalLayout {
+        padding-left: Phone.side;
+        padding-right: Phone.side;
+        spacing: 8px;
+        for option[i] in root.options: Rectangle {
+            height: 36px;
+            y: 1px;
+            width: label.preferred-width + 30px;
+            border-radius: 18px;
+            background: i == root.selected ? Theme.text : chip-ta.pressed ? Theme.pressed : Theme.surface-2;
+            border-width: i == root.selected ? 0px : 1px;
+            border-color: Theme.border;
+            label := Text {
+                text: option;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: i == root.selected ? Theme.bg : Theme.text-2;
+            }
+            chip-ta := TouchArea {
+                clicked => {
+                    root.selected = i;
+                    root.changed(i);
+                }
+            }
+        }
+    }
+}
+
+// The "playing" marker on a cover: three bars on a dark chip. They stay still: a phone redraws
+// the whole screen for every frame of an animation, which costs battery all the while music plays.
+export component PlayingBadge inherits Rectangle {
+    width: 30px;
+    height: 24px;
+    border-radius: 7px;
+    background: #000000a8;
+    PlayingBars {
+        bar-color: #ffffff;
+        moving: false;
+    }
+}
+
+// A song in a list: cover (or track number), title, a detail line, and a "⋯" button for the
+// song's sheet. A tap plays it (the playing song pauses and resumes); a long press opens the sheet.
+export component TrackItem inherits Rectangle {
+    in property <TrackRow> track;
+    in property <string> context: "list";
+    in property <bool> numbered;
+    in property <bool> in-playlist;
+    // The second line: "list" pages show artist and album, album pages the artist (when it
+    // differs from the album's) and the length.
+    property <string> detail: root.context == "album"
+        ? (root.track.artist != "" ? root.track.artist + " · " + root.track.duration : root.track.duration)
+        : (root.track.album != "" ? root.track.artist + " · " + root.track.album : root.track.artist);
+    height: 62px;
+    background: press.pressed ? Theme.text.with-alpha(0.06) : root.track.current ? Theme.accent.with-alpha(0.08) : transparent;
+    press := PressArea {
+        tapped => {
+            if (root.track.current) {
+                Actions.toggle-play();
+            } else {
+                Actions.play-from(root.context, root.track.index);
+            }
+        }
+        long-pressed => { Phone.open-track(root.track, root.context, root.in-playlist); }
+    }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: root.numbered ? Phone.side - 6px : Phone.side;
+        padding-right: 2px;
+        spacing: root.numbered ? 10px : 14px;
+        if root.numbered: Rectangle {
+            width: 30px;
+            if root.track.current: PlayingBars {
+                moving: false;
+            }
+            if !root.track.current: Text {
+                text: root.track.number;
+                font-family: Theme.mono;
+                font-size: 13px;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if !root.numbered: Rectangle {
+            width: 46px;
+            height: 46px;
+            Cover {
+                width: parent.width;
+                height: parent.height;
+                radius: 8px;
+                source: root.track.cover;
+                has-image: root.track.has-cover;
+            }
+            if root.track.current: Rectangle {
+                border-radius: 8px;
+                background: #00000080;
+                PlayingBars {
+                    bar-color: #ffffff;
+                    moving: false;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.track.title;
+                font-size: 15.5px;
+                font-weight: 500;
+                color: root.track.current ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: 13px;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        if root.track.liked: Image {
+            source: Icons.heart-fill;
+            colorize: Theme.accent;
+            width: 15px;
+            height: 15px;
+        }
+        TapIcon {
+            icon: Icons.more;
+            ink: Theme.text-3;
+            clicked => { Phone.open-track(root.track, root.context, root.in-playlist); }
+        }
+    }
+}
+
+// An album in a grid: the cover, its title and artist. A tap opens it; a long press opens its sheet.
+export component AlbumTile inherits Rectangle {
+    in property <AlbumCard> card;
+    press := PressArea {
+        tapped => { Actions.open-album(root.card.id); }
+        long-pressed => { Phone.open-album(root.card); }
+    }
+    VerticalLayout {
+        Rectangle {
+            height: self.width;
+            border-radius: 12px;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow;
+            Cover {
+                width: parent.width;
+                height: parent.height;
+                radius: 12px;
+                source: root.card.cover;
+                has-image: root.card.has-cover;
+                seed: root.card.seed;
+            }
+            if press.pressed: Rectangle {
+                border-radius: 12px;
+                background: #00000030;
+            }
+            if root.card.playing: PlayingBadge {
+                x: 10px;
+                y: parent.height - self.height - 10px;
+            }
+        }
+        Rectangle { height: 9px; }
+        Text {
+            text: root.card.title;
+            font-size: 14.5px;
+            font-weight: 600;
+            color: root.card.playing ? Theme.accent : Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: root.card.artist;
+            font-size: 13px;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+    }
+}
+
+// A row of album tiles.
+export component TileRow inherits HorizontalLayout {
+    in property <AlbumRow> tiles;
+    in property <length> tile-width;
+    padding-left: Phone.side;
+    padding-right: Phone.side;
+    spacing: Phone.gap;
+    alignment: start;
+    for card in root.tiles.items: AlbumTile {
+        card: card;
+        width: root.tile-width;
+    }
+}
+
+// Album rows that don't need a list of their own (an artist's albums, "More by").
+export component TileRows inherits VerticalLayout {
+    in property <[AlbumRow]> rows;
+    in property <length> tile-width;
+    spacing: 22px;
+    for row in root.rows: TileRow {
+        tiles: row;
+        tile-width: root.tile-width;
+    }
+}
+
+// The message on an empty page (no icon: the owner wants empty states plain).
+export component EmptyNote inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    padding-left: 36px;
+    padding-right: 36px;
+    padding-top: 56px;
+    padding-bottom: 56px;
+    spacing: 6px;
+    Text {
+        text: root.title;
+        font-size: 17px;
+        font-weight: 650;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.text != "": Text {
+        text: root.text;
+        font-size: 14px;
+        color: Theme.text-3;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// Play and Shuffle under a page's title. While the page's music plays, Play pauses it.
+export component PlayRow inherits HorizontalLayout {
+    in property <bool> current;
+    in property <bool> enabled: true;
+    callback play();
+    callback shuffle();
+    padding-left: Phone.side;
+    padding-right: Phone.side;
+    // The buttons stop growing on a tablet (a stretching layout leaves the rest at the end).
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        max-width: 460px;
+        spacing: 12px;
+        Pill {
+            horizontal-stretch: 1;
+            text: root.current && Player.playing ? "Pause" : "Play";
+            other-text: "Pause";
+            icon: root.current && Player.playing ? Icons.pause : Icons.play;
+            primary: true;
+            enabled: root.enabled || root.current;
+            clicked => {
+                if (root.current) {
+                    Actions.toggle-play();
+                } else {
+                    root.play();
+                }
+            }
+        }
+        Pill {
+            horizontal-stretch: 1;
+            text: "Shuffle";
+            icon: Icons.shuffle;
+            enabled: root.enabled;
+            clicked => { root.shuffle(); }
+        }
+    }
+}

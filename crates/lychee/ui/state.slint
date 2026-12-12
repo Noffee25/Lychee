@@ -132,6 +132,8 @@ export struct AlbumHeader {
     artist: string,
     meta: string,
     cover: image,
+    // The same cover at the size of a sheet's header (the phone's; empty on the desktop).
+    small-cover: image,
     has-cover: bool,
     seed: color,
     tags: [string],
@@ -348,6 +350,10 @@ export global AppState {
     in-out property <int> album-picker-checked;
     in-out property <string> album-picker-summary;
     in-out property <string> version;
+    // Phone: Lychee may not read the music on the device yet (Android asks the user first), and
+    // whether it may read every file (cover images and .lrc lyrics next to the songs).
+    in-out property <bool> needs-music-access;
+    in-out property <bool> all-files-access;
 }
 
 export global Player {
@@ -462,4 +468,10 @@ export global Actions {
     callback quit();
     callback start-window-drag();
     callback open-url(string);
+    // Phone: switch tabs ("albums", "artists", "songs", "library"); Back with nowhere left to go
+    // (Lychee goes to the background, still playing); ask for access to music, or to all files.
+    callback open-tab(string);
+    callback leave-app();
+    callback request-music-access();
+    callback request-all-files-access();
 }

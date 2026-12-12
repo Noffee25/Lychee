@@ -30,6 +30,7 @@ pub enum Size {
 }
 
 // Covers with a fixed size, in logical pixels. Keep them in step with the `.slint` files.
+#[cfg(not(phone_ui))]
 impl Size {
     /// A playlist in the sidebar (`NavItem`, widgets.slint).
     pub const SIDEBAR: Size = Size::Px(18);
@@ -59,7 +60,45 @@ impl Size {
     pub const ALBUM_HEADER: Size = Size::Px(212);
     /// The big cover above the queue (views/right-panel.slint): the panel's width less its padding.
     pub const PANEL: Size = Size::Px(308);
+}
 
+// The phone interface (ui/phone/) draws the same models at its own sizes. Keep these in step with its
+// `.slint` files in the same way. Skia (Android's renderer) has no mipmaps either.
+#[cfg(phone_ui)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+impl Size {
+    /// A playlist in the Library tab (`PlaylistItem`, library.slint; 44 px in the "Add to playlist" sheet).
+    pub const SIDEBAR: Size = Size::Px(54);
+    /// Song rows (`TrackItem`, kit.slint).
+    pub const SONG_ROW: Size = Size::Px(46);
+    /// Search results (search.slint).
+    pub const PALETTE: Size = Size::Px(48);
+    /// The queue in Now Playing (player.slint).
+    pub const QUEUE_ROW: Size = Size::Px(44);
+    /// Rows on the Artists tab (`ArtistItem`, library.slint).
+    pub const ARTIST_ROW: Size = Size::Px(50);
+    /// The mini player above the tabs (48 px, player.slint) and Now Playing's sheet (52 px, sheets.slint).
+    pub const PLAYER_BAR: Size = Size::Px(52);
+    /// The album in a sheet's header (sheets.slint), for an album page and its songs.
+    pub const SHEET: Size = Size::Px(52);
+    /// The tilted cover on a genre tile (library.slint): 0.47 of the tile's width, which stays under 233 px.
+    pub const GENRE: Size = Size::Px(110);
+    /// A playlist's header (library.slint).
+    pub const PLAYLIST_HEADER: Size = Size::Px(116);
+    /// An artist's header (library.slint).
+    pub const ARTIST_HEADER: Size = Size::Px(168);
+    /// An album's header (library.slint): the page's width less 112 px, at most this.
+    pub const ALBUM_HEADER: Size = Size::Px(300);
+    /// Now Playing's cover (player.slint): as large as fits, at most 600 px wide. Covers are never
+    /// enlarged, so on most phones this is the 720 px cover as it is.
+    pub const PANEL: Size = Size::Px(600);
+    /// Not on a phone: the desktop's tag editor, mini player and tray drop-down.
+    pub const PICKER_ROW: Size = Size::Px(40);
+    pub const MINI: Size = Size::Px(60);
+    pub const DROP_DOWN: Size = Size::Px(64);
+}
+
+impl Size {
     /// A cover in a 2×2 mosaic this big (playlists).
     pub fn mosaic_tile(self) -> Size {
         match self {
@@ -232,6 +271,8 @@ pub fn decode(path: &Path, px: Option<u32>) -> Option<SharedPixelBuffer<Rgb8Pixe
 mod tests {
     use super::*;
 
+    // The desktop's sizes (the phone interface has its own).
+    #[cfg(not(phone_ui))]
     #[test]
     fn physical_sizes_round_up() {
         assert_eq!(Size::DROP_DOWN.physical(1.0), Some(64));

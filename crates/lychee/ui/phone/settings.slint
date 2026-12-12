@@ -1,0 +1,704 @@
+// The phone's Settings and Settings › Audio, and the first screen (access to music, the first
+// scan).
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppState, Actions, Player, ThemeCard, Choice } from "../state.slint";
+import { Toggle, Divider, BusyRing } from "../widgets.slint";
+import { EqGraph } from "../views/audio.slint";
+import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { Phone, TapIcon, Pill, TopBar, PageTitle } from "kit.slint";
+
+// A card of settings, as on the desktop. `has-switch` puts a switch beside the title (a card that
+// is one feature).
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> has-switch;
+    in-out property <bool> on;
+    callback switched(bool);
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        HorizontalLayout {
+            cross-axis-alignment: center;
+            spacing: 14px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.title;
+                font-size: 17px;
+                font-weight: 650;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.has-switch: Toggle {
+                checked <=> root.on;
+                toggled(on) => { root.switched(on); }
+            }
+        }
+        if root.description != "": Text {
+            text: root.description;
+            font-size: 14px;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+// A setting: its name and what it does on the left, its control (the children) on the right.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    spacing: 14px;
+    cross-axis-alignment: center;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        alignment: center;
+        spacing: 3px;
+        Text {
+            text: root.label;
+            font-size: 15px;
+            font-weight: 500;
+            color: root.enabled ? Theme.text : Theme.text-3;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            font-size: 13px;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+// A label above a control that needs the whole width.
+component Labelled inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        font-size: 15px;
+        font-weight: 500;
+        color: Theme.text;
+    }
+    @children
+    if root.hint != "": Text {
+        text: root.hint;
+        font-size: 13px;
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+}
+
+// Choices side by side, sized for a finger.
+component Segments inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback changed(int);
+    height: 42px;
+    border-radius: 13px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for option[i] in root.options: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 10px;
+            background: i == root.selected ? Theme.bg : seg-ta.pressed ? Theme.pressed : transparent;
+            drop-shadow-blur: i == root.selected ? 4px : 0px;
+            drop-shadow-color: #00000030;
+            Text {
+                text: option;
+                font-size: 14px;
+                font-weight: 600;
+                color: i == root.selected ? Theme.text : Theme.text-2;
+            }
+            seg-ta := TouchArea {
+                clicked => {
+                    root.selected = i;
+                    root.changed(i);
+                }
+            }
+        }
+    }
+}
+
+// Themes as little previews in a row that scrolls sideways.
+component ThemeStrip inherits Flickable {
+    in property <[ThemeCard]> themes;
+    height: 112px;
+    content-height: 112px;
+    content-width: row.preferred-width;
+    interactive: row.preferred-width > self.width;
+    row := HorizontalLayout {
+        spacing: 10px;
+        for t in root.themes: VerticalLayout {
+            spacing: 6px;
+            width: 96px;
+            Rectangle {
+                height: 68px;
+                border-radius: 12px;
+                background: t.colors.bg;
+                border-width: t.selected ? 2.5px : 1px;
+                border-color: t.selected ? t.accent : t.colors.border-2;
+                Rectangle {
+                    x: 10px;
+                    y: 12px;
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: t.colors.surface-2;
+                }
+                Rectangle {
+                    x: 44px;
+                    y: 15px;
+                    width: 40px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: t.colors.text;
+                }
+                Rectangle {
+                    x: 44px;
+                    y: 27px;
+                    width: 28px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: t.colors.text-3;
+                }
+                Rectangle {
+                    x: 10px;
+                    y: 48px;
+                    width: 74px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: t.colors.border-2;
+                    Rectangle {
+                        x: 0px;
+                        width: 30px;
+                        border-radius: 2.5px;
+                        background: t.accent;
+                    }
+                }
+                TouchArea {
+                    clicked => { Actions.set-theme(t.id); }
+                }
+            }
+            Text {
+                text: t.name;
+                font-size: 12.5px;
+                font-weight: t.selected ? 650 : 450;
+                color: t.selected ? Theme.text : Theme.text-2;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Settings › Audio's equalizer presets, as chips.
+component PresetChips inherits Flickable {
+    in property <[Choice]> choices;
+    height: 40px;
+    content-height: 40px;
+    content-width: row.preferred-width;
+    interactive: row.preferred-width > self.width;
+    row := HorizontalLayout {
+        spacing: 8px;
+        for choice[i] in root.choices: Rectangle {
+            y: 2px;
+            height: 36px;
+            width: label.preferred-width + 28px;
+            border-radius: 18px;
+            background: choice.selected ? Theme.text : chip-ta.pressed ? Theme.pressed : Theme.surface-2;
+            border-width: choice.selected ? 0px : 1px;
+            border-color: Theme.border-2;
+            label := Text {
+                text: choice.label;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: choice.selected ? Theme.bg : Theme.text-2;
+            }
+            chip-ta := TouchArea {
+                clicked => { Actions.set-eq-preset(i); }
+            }
+        }
+    }
+}
+
+component LinkCard inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <string> summary;
+    callback clicked();
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: ta.pressed ? Theme.surface-2 : Theme.surface;
+    HorizontalLayout {
+        padding: 18px;
+        spacing: 14px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text {
+                text: root.title;
+                font-size: 17px;
+                font-weight: 650;
+                color: Theme.text;
+            }
+            Text {
+                text: root.description;
+                font-size: 14px;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            if root.summary != "": Text {
+                text: root.summary;
+                font-family: Theme.mono;
+                font-size: 12px;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.chev-r;
+                colorize: Theme.text-3;
+                width: 20px;
+                height: 20px;
+            }
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    property <bool> scrolled: sv.content-y < -40px;
+    property <bool> can-connect: Player.lastfm.builtin-key || (Player.lastfm.api-key != "" && Player.lastfm.api-secret != "");
+    sv := ScrollView {
+        vertical-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: sv.visible-width;
+            padding-top: Phone.top + 56px;
+            padding-bottom: Phone.bottom + 32px;
+            spacing: 14px;
+            PageTitle {
+                title: "Settings";
+                subtitle: "Lychee " + AppState.version;
+            }
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                Card {
+                    title: "Library";
+                    description: "Lychee plays the music in these folders and finds new songs when it starts.";
+                    for folder in AppState.folders: HorizontalLayout {
+                        cross-axis-alignment: center;
+                        spacing: 10px;
+                        Image {
+                            source: Icons.folder;
+                            colorize: Theme.text-2;
+                            width: 20px;
+                            height: 20px;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: folder;
+                            font-size: 14px;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        TapIcon {
+                            icon: Icons.x;
+                            icon-size: 18px;
+                            size: 40px;
+                            ink: Theme.text-3;
+                            clicked => { Actions.remove-folder(folder); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Pill {
+                            horizontal-stretch: 1;
+                            text: "Add folder";
+                            icon: Icons.folder-plus;
+                            pill-height: 44px;
+                            primary: AppState.folders.length == 0;
+                            clicked => { Actions.add-folder(); }
+                        }
+                        Pill {
+                            horizontal-stretch: 1;
+                            text: AppState.scan.active ? "Scanning…" : "Rescan";
+                            icon: Icons.refresh;
+                            pill-height: 44px;
+                            enabled: !AppState.scan.active && AppState.folders.length > 0;
+                            clicked => { Actions.rescan(); }
+                        }
+                    }
+                    Text {
+                        text: AppState.scan.active ? AppState.scan.text : AppState.library-summary;
+                        font-family: Theme.mono;
+                        font-size: 12px;
+                        color: Theme.text-3;
+                        wrap: word-wrap;
+                    }
+                    Divider { }
+                    Row {
+                        label: "Cover images and lyrics files";
+                        hint: AppState.all-files-access
+                            ? "Lychee can read cover.jpg-style images and .lrc lyrics next to your songs."
+                            : "Android only shows Lychee the songs themselves. Allow access to all files to use the cover images and .lrc lyrics in their folders too.";
+                        Toggle {
+                            checked <=> AppState.all-files-access;
+                            toggled => { Actions.request-all-files-access(); }
+                        }
+                    }
+                }
+                Card {
+                    title: "Appearance";
+                    Segments {
+                        options: ["System", "Dark", "Light"];
+                        selected <=> AppState.theme-mode;
+                        changed(i) => { Actions.set-theme-mode(i); }
+                    }
+                    Labelled {
+                        label: "Dark theme";
+                        ThemeStrip { themes: AppState.dark-themes; }
+                    }
+                    Labelled {
+                        label: "Light theme";
+                        ThemeStrip { themes: AppState.light-themes; }
+                    }
+                    Divider { }
+                    Row {
+                        label: "Colours from artwork";
+                        hint: "Tints the app with the playing album's colours.";
+                        Toggle {
+                            checked <=> AppState.dynamic-accent;
+                            toggled(on) => { Actions.set-dynamic-accent(on); }
+                        }
+                    }
+                }
+                LinkCard {
+                    title: "Audio";
+                    description: "Equalizer, volume levelling, mono audio and crossfeed.";
+                    summary: AppState.audio-summary;
+                    clicked => { Actions.navigate("audio"); }
+                }
+                Card {
+                    title: "Last.fm";
+                    description: "Scrobble what you listen to and keep your Last.fm profile up to date. Scrobbles wait while you're offline.";
+                    if Player.lastfm.state != "disconnected" && Player.lastfm.state != "connecting": VerticalLayout {
+                        spacing: 12px;
+                        Row {
+                            label: Player.lastfm.state == "error" ? "Connection needs attention" : "Connected as " + Player.lastfm.username;
+                            hint: Player.lastfm.state == "error" ? Player.lastfm.message
+                                : Player.lastfm.state == "offline" ? "Offline: \{Player.lastfm.pending} waiting, sent when you're back online."
+                                : Player.lastfm.scrobbled > 0 ? "\{Player.lastfm.scrobbled} scrobbled since Lychee started" + (Player.lastfm.last != "" ? ". Last: " + Player.lastfm.last : "")
+                                : "Scrobbling is on.";
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            if Player.lastfm.state == "error": Pill {
+                                horizontal-stretch: 1;
+                                text: "Reconnect";
+                                icon: Icons.link;
+                                primary: true;
+                                pill-height: 42px;
+                                clicked => { Actions.lastfm-connect(); }
+                            }
+                            Pill {
+                                horizontal-stretch: 1;
+                                text: "Profile";
+                                icon: Icons.external;
+                                pill-height: 42px;
+                                clicked => { Actions.lastfm-open-profile(); }
+                            }
+                            Pill {
+                                horizontal-stretch: 1;
+                                text: "Disconnect";
+                                icon: Icons.logout;
+                                danger: true;
+                                pill-height: 42px;
+                                clicked => { Actions.lastfm-disconnect(); }
+                            }
+                        }
+                    }
+                    if Player.lastfm.state == "connecting": Row {
+                        label: "Waiting for approval…";
+                        hint: "Approve Lychee on the Last.fm page that opened, then come back here.";
+                        Pill {
+                            text: "Cancel";
+                            has-icon: false;
+                            pill-height: 40px;
+                            clicked => { Actions.lastfm-cancel(); }
+                        }
+                    }
+                    if Player.lastfm.state == "disconnected": Row {
+                        label: "Not connected";
+                        hint: root.can-connect ? "You approve Lychee on last.fm; no password is stored." : "This build has no Last.fm API key.";
+                        Pill {
+                            text: "Connect";
+                            icon: Icons.link;
+                            primary: true;
+                            pill-height: 40px;
+                            enabled: root.can-connect;
+                            clicked => { Actions.lastfm-connect(); }
+                        }
+                    }
+                    if Player.lastfm.message != "" && Player.lastfm.state == "disconnected": Text {
+                        text: Player.lastfm.message;
+                        font-size: 13px;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+                    Divider { }
+                    Labelled {
+                        label: "Artist to scrobble";
+                        hint: Player.lastfm.artist-mode == 0
+                            ? "Featured artists are left out: \"A feat. B\" scrobbles as A."
+                            : "The artist tag is sent exactly as written.";
+                        Segments {
+                            options: ["Main artist", "Exact tags"];
+                            selected: Player.lastfm.artist-mode;
+                            changed(i) => { Actions.lastfm-set-artist-mode(i); }
+                        }
+                    }
+                    Divider { }
+                    Row {
+                        label: "Love tracks on Last.fm";
+                        hint: "Adding a song to Favorites also loves it on Last.fm.";
+                        Toggle {
+                            checked: Player.lastfm.love-sync;
+                            toggled(on) => { Actions.lastfm-set-love-sync(on); }
+                        }
+                    }
+                }
+                Card {
+                    title: "About";
+                    description: "Lychee is free software under the Apache License 2.0. Fonts: Geist and Geist Mono (SIL Open Font License 1.1). Decoding by Symphonia, tags by Lofty.";
+                    HorizontalLayout {
+                        alignment: start;
+                        Pill {
+                            text: "Source code";
+                            icon: Icons.external;
+                            pill-height: 42px;
+                            clicked => { Actions.open-url("https://github.com/Noffee25/Lychee"); }
+                        }
+                    }
+                    AboutSlint {
+                        height: 150px;
+                    }
+                }
+            }
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: "Settings";
+        scrolled: root.scrolled;
+        back: AppState.can-go-back;
+    }
+}
+
+export component AudioPage inherits Rectangle {
+    property <bool> scrolled: sv.content-y < -40px;
+    sv := ScrollView {
+        vertical-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: sv.visible-width;
+            padding-top: Phone.top + 56px;
+            padding-bottom: Phone.bottom + 32px;
+            spacing: 14px;
+            PageTitle { title: "Audio"; }
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                Card {
+                    title: "Listening";
+                    Row {
+                        label: "Mono audio";
+                        hint: "Left and right mixed together on both sides, so nothing is missed with one earbud in.";
+                        Toggle {
+                            checked <=> AppState.mono;
+                            toggled(on) => { Actions.set-mono(on); }
+                        }
+                    }
+                    Divider { }
+                    Row {
+                        label: "Headphone crossfeed";
+                        enabled: !AppState.mono;
+                        hint: AppState.mono
+                            ? "Not used while mono audio is on."
+                            : "Blends a little of each side into the other, as speakers in a room do.";
+                        Toggle {
+                            enabled: !AppState.mono;
+                            checked <=> AppState.crossfeed;
+                            toggled(on) => { Actions.set-crossfeed(on); }
+                        }
+                    }
+                    if AppState.crossfeed && !AppState.mono: Segments {
+                        options: ["Light", "Medium", "Strong"];
+                        selected <=> AppState.crossfeed-level;
+                        changed(i) => { Actions.set-crossfeed-level(i); }
+                    }
+                }
+                Card {
+                    title: "Equalizer";
+                    description: "Ten bands from 32 Hz to 16 kHz. Pick a preset, or press and drag a point.";
+                    has-switch: true;
+                    on <=> AppState.eq-enabled;
+                    switched(on) => { Actions.set-eq-enabled(on); }
+                    PresetChips { choices: AppState.eq-presets; }
+                    EqGraph {
+                        bands: AppState.eq-bands;
+                        curve: AppState.eq-curve;
+                        area: AppState.eq-area;
+                        active: AppState.eq-enabled;
+                    }
+                    if AppState.eq-enabled && AppState.eq-headroom >= 0.5: Text {
+                        text: "Songs play " + Math.round(AppState.eq-headroom * 2) / 2 + " dB quieter to make room for the boosts, so they never distort.";
+                        font-size: 13px;
+                        color: Theme.text-3;
+                        wrap: word-wrap;
+                    }
+                }
+                Card {
+                    title: "Volume levelling";
+                    description: "Plays every song at about the same loudness (ReplayGain). Albums keep their quiet and loud moments.";
+                    has-switch: true;
+                    on <=> AppState.volume-levelling;
+                    switched(on) => { Actions.set-volume-levelling(on); }
+                    if AppState.volume-levelling: Labelled {
+                        label: "Pre-amp";
+                        hint: "Plays levelled songs louder; quiet songs that would distort stay a little below.";
+                        Segments {
+                            options: ["0 dB", "+2 dB", "+4 dB", "+6 dB"];
+                            selected <=> AppState.levelling-preamp;
+                            changed(i) => { Actions.set-levelling-preamp(i); }
+                        }
+                    }
+                    if AppState.volume-levelling && AppState.levelling-status != "": Text {
+                        text: AppState.levelling-status;
+                        font-family: Theme.mono;
+                        font-size: 12px;
+                        color: Theme.text-3;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: "Audio";
+        scrolled: root.scrolled;
+        back: true;
+    }
+}
+
+// The first screen: ask for access to music, then show the first scan; a folder can be chosen if
+// the Music folder has nothing in it.
+export component Welcome inherits Rectangle {
+    background: Theme.bg;
+    TouchArea { }
+    Rectangle {
+        height: 360px;
+        y: 0px;
+        background: @linear-gradient(180deg, Theme.accent.with-alpha(Theme.dark ? 0.20 : 0.16) 0%, Theme.bg.with-alpha(0) 100%);
+    }
+    VerticalLayout {
+        padding-top: Phone.top + 24px;
+        padding-bottom: Phone.bottom + 28px;
+        padding-left: 32px;
+        padding-right: 32px;
+        alignment: center;
+        spacing: 16px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Icons.logo;
+                width: 104px;
+                height: 104px;
+            }
+        }
+        Rectangle { height: 4px; }
+        Text {
+            text: "Welcome to Lychee";
+            font-size: 30px;
+            font-weight: 750;
+            letter-spacing: -0.8px;
+            color: Theme.text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: AppState.needs-music-access
+                ? "Lychee plays the music stored on this phone. Allow it to see your music to get started."
+                : AppState.scan.active ? "Finding your music…"
+                : "No music was found yet. Choose the folder where you keep it.";
+            font-size: 15.5px;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 8px; }
+        if AppState.needs-music-access: Pill {
+            text: "Allow access to music";
+            icon: Icons.music;
+            primary: true;
+            pill-height: 52px;
+            clicked => { Actions.request-music-access(); }
+        }
+        if !AppState.needs-music-access && AppState.scan.active: VerticalLayout {
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: center;
+                BusyRing { }
+            }
+            Text {
+                text: AppState.scan.text;
+                font-family: Theme.mono;
+                font-size: 12px;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if !AppState.needs-music-access && !AppState.scan.active: Pill {
+            text: "Choose a folder";
+            icon: Icons.folder-plus;
+            primary: true;
+            pill-height: 52px;
+            clicked => { Actions.add-folder(); }
+        }
+        Text {
+            text: "MP3 · FLAC · WAV · AIFF · ALAC · AAC · Ogg · Opus";
+            font-family: Theme.mono;
+            font-size: 11.5px;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

@@ -14,17 +14,17 @@
 
 use crossbeam_channel::Sender;
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod sni;
 #[cfg(windows)]
 mod win;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub mod x11;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod xembed;
 
 /// A rectangle on screen, with the origin at the top-left of the screen (the primary one on
@@ -116,7 +116,7 @@ impl Icon {
 }
 
 /// A premultiplied ARGB word with straight alpha instead (what StatusNotifierItem and Windows want).
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 fn unpremultiply(px: u32) -> u32 {
     let a = px >> 24;
     if a == 0 {
@@ -128,7 +128,7 @@ fn unpremultiply(px: u32) -> u32 {
 
 /// The icon in the tray. Dropping it removes it.
 pub struct TrayIcon {
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     backend: linux::Tray,
     #[cfg(windows)]
     backend: win::Tray,
@@ -142,7 +142,7 @@ impl TrayIcon {
     /// display).
     #[allow(unused_variables)]
     pub fn new(icon: Icon, tooltip: &str, events: Sender<TrayEvent>) -> Option<TrayIcon> {
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             return linux::Tray::start(icon, tooltip, events).map(|backend| TrayIcon { backend });
         }
@@ -161,7 +161,7 @@ impl TrayIcon {
     /// The text shown when the pointer rests on the icon (where the tray shows one).
     #[allow(unused_variables)]
     pub fn set_tooltip(&self, text: &str) {
-        #[cfg(any(windows, unix))]
+        #[cfg(any(windows, all(unix, not(target_os = "android"))))]
         self.backend.set_tooltip(text);
     }
 

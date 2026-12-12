@@ -1,7 +1,22 @@
 fn main() {
     let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
-    slint_build::compile_with_config("ui/app.slint", config).expect("failed to compile the Slint UI");
+    let root = ui_root();
+    // `cfg(phone_ui)`: the Rust side of what only the phone interface has.
+    println!("cargo::rustc-check-cfg=cfg(phone_ui)");
+    if root.contains("phone") {
+        println!("cargo::rustc-cfg=phone_ui");
+    }
+    slint_build::compile_with_config(root, config).expect("failed to compile the Slint UI");
     windows_icon();
+}
+
+/// The desktop window, or the phone interface: on Android, or anywhere with LYCHEE_PHONE_UI=1 (so
+/// the headless screenshots can show it, see CLAUDE.md).
+fn ui_root() -> &'static str {
+    println!("cargo:rerun-if-env-changed=LYCHEE_PHONE_UI");
+    let android = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android");
+    let forced = std::env::var("LYCHEE_PHONE_UI").is_ok_and(|v| !v.is_empty() && v != "0");
+    if android || forced { "ui/phone/phone.slint" } else { "ui/app.slint" }
 }
 
 /// Give lychee.exe its icon. `assets/windows/lychee.res` is a compiled resource file (made by

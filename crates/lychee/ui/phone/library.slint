@@ -1,0 +1,823 @@
+// The phone's library pages: the Albums, Artists, Songs and Library tabs, and the pages opened from
+// them (an album, an artist, a playlist, Favorites, genres…). Big lists are virtualised `ListView`s;
+// their first row carries the page's title, so the title scrolls away with the list.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppState, Actions, Player, ArtistCard, GenreCard, NavPlaylist } from "../state.slint";
+import { Cover, Tag } from "../widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+import {
+    Phone, PressArea, TapIcon, Pill, TopBar, PageTitle, SectionHeading, Chips, TrackItem, TileRow, TileRows,
+    EmptyNote, PlayRow,
+} from "kit.slint";
+
+// The search and settings buttons on a tab's top bar.
+component TabButtons inherits HorizontalLayout {
+    TapIcon {
+        icon: Icons.search;
+        clicked => { Actions.open-palette(); }
+    }
+    TapIcon {
+        icon: Icons.settings;
+        clicked => { Actions.navigate("settings"); }
+    }
+}
+
+// Albums (the first tab), and the album grids opened from Library: Recently Added and a genre.
+export component AlbumGridPage inherits Rectangle {
+    property <int> columns: Phone.columns(self.width);
+    property <length> tile-width: Phone.tile-width(self.width, root.columns);
+    property <bool> tab-root: AppState.page == "albums";
+    property <bool> scrolled: list.content-y < -40px;
+    changed columns => { Actions.set-grid-columns(root.columns); }
+    init => { Actions.set-grid-columns(root.columns); }
+    list := ListView {
+        vertical-scrollbar-policy: always-off;
+        for row[i] in AppState.album-rows: VerticalLayout {
+            if i == 0: VerticalLayout {
+                padding-top: Phone.top + 56px;
+                PageTitle {
+                    title: AppState.albums-title;
+                    subtitle: AppState.albums-subtitle;
+                }
+                if AppState.albums-sortable: Chips {
+                    options: ["Artist", "Title", "Year", "Added"];
+                    selected <=> AppState.album-sort;
+                    changed(i) => { Actions.set-album-sort(i); }
+                }
+                Rectangle { height: AppState.albums-sortable ? 18px : 4px; }
+            }
+            TileRow {
+                tiles: row;
+                tile-width: root.tile-width;
+            }
+            Rectangle { height: i == AppState.album-rows.length - 1 ? Phone.page-end : 22px; }
+        }
+    }
+    if AppState.album-rows.length == 0: VerticalLayout {
+        alignment: start;
+        padding-top: Phone.top + 56px;
+        PageTitle {
+            title: AppState.albums-title;
+            subtitle: AppState.albums-subtitle;
+        }
+        EmptyNote {
+            title: "No albums here yet";
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: AppState.albums-title;
+        scrolled: root.scrolled;
+        back: !root.tab-root;
+        if root.tab-root: TabButtons { }
+    }
+}
+
+component ArtistItem inherits Rectangle {
+    in property <ArtistCard> artist;
+    height: 68px;
+    background: press.pressed ? Theme.text.with-alpha(0.06) : transparent;
+    press := PressArea {
+        tapped => { Actions.open-artist(root.artist.name); }
+    }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: Phone.side;
+        padding-right: Phone.side - 4px;
+        spacing: 14px;
+        Cover {
+            width: 50px;
+            height: 50px;
+            round: true;
+            source: root.artist.cover;
+            has-image: root.artist.has-cover;
+            seed: root.artist.seed;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.artist.name;
+                font-size: 15.5px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.artist.detail;
+                font-size: 13px;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        Image {
+            source: Icons.chev-r;
+            colorize: Theme.text-3;
+            width: 18px;
+            height: 18px;
+        }
+    }
+}
+
+export component ArtistsPage inherits Rectangle {
+    property <bool> scrolled: list.content-y < -40px;
+    list := ListView {
+        vertical-scrollbar-policy: always-off;
+        for artist[i] in AppState.artists: VerticalLayout {
+            if i == 0: VerticalLayout {
+                padding-top: Phone.top + 56px;
+                PageTitle {
+                    title: "Artists";
+                    subtitle: AppState.count-artists == "" ? "" : AppState.count-artists + " album artists";
+                }
+            }
+            ArtistItem { artist: artist; }
+            if i == AppState.artists.length - 1: Rectangle { height: Phone.page-end; }
+        }
+    }
+    if AppState.artists.length == 0: VerticalLayout {
+        alignment: start;
+        padding-top: Phone.top + 56px;
+        PageTitle { title: "Artists"; }
+        EmptyNote { title: "No artists yet"; }
+    }
+    TopBar {
+        y: 0px;
+        title: "Artists";
+        scrolled: root.scrolled;
+        TabButtons { }
+    }
+}
+
+// The top of a song list: Songs (with its sort orders), Favorites, a playlist, or History.
+component ListHero inherits VerticalLayout {
+    property <string> page: AppState.page;
+    property <bool> current: Player.now.has-track && AppState.list-header.source != ""
+        && Player.source == AppState.list-header.source;
+    padding-top: Phone.top + 56px;
+    padding-bottom: 10px;
+    if root.page == "favorites" || root.page == "playlist": HorizontalLayout {
+        padding-left: Phone.side;
+        padding-right: Phone.side;
+        padding-top: 4px;
+        padding-bottom: 18px;
+        spacing: 18px;
+        if root.page == "favorites": Rectangle {
+            width: 116px;
+            height: 116px;
+            border-radius: 14px;
+            background: @linear-gradient(135deg, Theme.accent 0%, #8B5CF6 100%);
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.shadow;
+            Image {
+                source: Icons.heart-fill;
+                colorize: #ffffff;
+                width: 40px;
+                height: 40px;
+            }
+        }
+        if root.page == "playlist": Cover {
+            width: 116px;
+            height: 116px;
+            radius: 14px;
+            source: AppState.list-header.cover;
+            has-image: AppState.list-header.has-cover;
+            tiles: AppState.list-header.covers;
+            seed: AppState.list-header.seed;
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.shadow;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: end;
+            spacing: 4px;
+            Text {
+                text: AppState.list-header.kind;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            Text {
+                text: AppState.list-header.title;
+                font-size: 25px;
+                font-weight: 750;
+                letter-spacing: -0.6px;
+                color: Theme.text;
+                wrap: word-wrap;
+                max-height: 66px;
+                overflow: elide;
+            }
+            Text {
+                text: AppState.list-header.subtitle;
+                font-size: 13px;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+    }
+    if root.page != "favorites" && root.page != "playlist": PageTitle {
+        title: AppState.list-header.title;
+        subtitle: AppState.list-header.subtitle;
+    }
+    if root.page == "songs": VerticalLayout {
+        Chips {
+            options: ["Artist", "Title", "Album", "Most played", "Added"];
+            selected <=> AppState.track-sort;
+            changed(i) => { Actions.set-track-sort(i); }
+        }
+        Rectangle { height: 16px; }
+    }
+    PlayRow {
+        current: root.current;
+        enabled: AppState.tracks.length > 0;
+        play => { Actions.play-list(false); }
+        shuffle => { Actions.play-list(true); }
+    }
+    Rectangle { height: 10px; }
+}
+
+// Songs (a tab), Favorites, a playlist and History.
+export component ListPage inherits Rectangle {
+    property <bool> tab-root: AppState.page == "songs";
+    property <bool> scrolled: list.content-y < -40px;
+    list := ListView {
+        vertical-scrollbar-policy: always-off;
+        for track[i] in AppState.tracks: VerticalLayout {
+            if i == 0: ListHero { }
+            TrackItem {
+                track: track;
+                context: "list";
+                in-playlist: AppState.page == "playlist";
+            }
+            if i == AppState.tracks.length - 1: Rectangle { height: Phone.page-end; }
+        }
+    }
+    if AppState.tracks.length == 0: VerticalLayout {
+        alignment: start;
+        ListHero { }
+        EmptyNote {
+            title: AppState.page == "favorites" ? "No favorites yet"
+                : AppState.page == "history" ? "Nothing played yet"
+                : AppState.page == "songs" ? "No songs yet" : "This playlist is empty";
+            text: AppState.page == "favorites" ? "Tap the heart on any song to keep it here."
+                : AppState.page == "playlist" ? "Add songs and albums from their ⋯ menu."
+                : AppState.page == "history" ? "Songs you listen to show up here." : "";
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: AppState.list-header.title;
+        scrolled: root.scrolled;
+        back: !root.tab-root;
+        if root.tab-root: TabButtons { }
+        if AppState.page == "playlist": TapIcon {
+            icon: Icons.more;
+            clicked => { Phone.sheet = "playlist"; }
+        }
+    }
+}
+
+// A way into a part of the library, on the Library tab.
+component Shortcut inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <image> icon;
+    in property <bool> favorites;
+    callback clicked();
+    height: 68px;
+    // Two to a row, the same width whatever their text.
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    border-radius: 16px;
+    background: ta.pressed ? Theme.surface-2 : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 42px;
+            height: 42px;
+            border-radius: 11px;
+            background: root.favorites ? @linear-gradient(135deg, Theme.accent 0%, #8B5CF6 100%) : Theme.surface-2;
+            border-width: root.favorites ? 0px : 1px;
+            border-color: Theme.border-2;
+            Image {
+                source: root.icon;
+                colorize: root.favorites ? #ffffff : Theme.accent;
+                width: 20px;
+                height: 20px;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.label;
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: 12.5px;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component PlaylistItem inherits Rectangle {
+    in property <NavPlaylist> playlist;
+    height: 70px;
+    background: press.pressed ? Theme.text.with-alpha(0.06) : transparent;
+    press := PressArea {
+        tapped => { Actions.open-playlist(root.playlist.id); }
+    }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: Phone.side;
+        padding-right: Phone.side - 4px;
+        spacing: 14px;
+        Cover {
+            width: 54px;
+            height: 54px;
+            radius: 9px;
+            source: root.playlist.cover;
+            has-image: root.playlist.has-cover;
+            tiles: root.playlist.covers;
+            seed: root.playlist.seed;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.playlist.name;
+                font-size: 15.5px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.playlist.count == 1 ? "1 song" : root.playlist.count + " songs";
+                font-size: 13px;
+                color: Theme.text-3;
+            }
+        }
+        Image {
+            source: Icons.chev-r;
+            colorize: Theme.text-3;
+            width: 18px;
+            height: 18px;
+        }
+    }
+}
+
+// The fourth tab: Favorites, Recently Added, genres, History, and the playlists.
+export component LibraryPage inherits Rectangle {
+    property <bool> scrolled: sv.content-y < -40px;
+    sv := ScrollView {
+        vertical-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: sv.visible-width;
+            padding-top: Phone.top + 56px;
+            padding-bottom: Phone.page-end;
+            PageTitle {
+                title: "Library";
+                subtitle: AppState.count-songs == "" ? "" : AppState.count-songs + " songs · " + AppState.count-albums + " albums";
+            }
+            HorizontalLayout {
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                spacing: 12px;
+                Shortcut {
+                    horizontal-stretch: 1;
+                    label: "Favorites";
+                    detail: AppState.favorites-count == 1 ? "1 song" : AppState.favorites-count + " songs";
+                    icon: Icons.heart-fill;
+                    favorites: true;
+                    clicked => { Actions.navigate("favorites"); }
+                }
+                Shortcut {
+                    horizontal-stretch: 1;
+                    label: "Recently Added";
+                    detail: "Newest albums";
+                    icon: Icons.clock;
+                    clicked => { Actions.navigate("recent"); }
+                }
+            }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                spacing: 12px;
+                Shortcut {
+                    horizontal-stretch: 1;
+                    label: "Genres";
+                    detail: "Browse by genre";
+                    icon: Icons.hash;
+                    clicked => { Actions.navigate("genres"); }
+                }
+                Shortcut {
+                    horizontal-stretch: 1;
+                    label: "History";
+                    detail: "Recently played";
+                    icon: Icons.history;
+                    clicked => { Actions.navigate("history"); }
+                }
+            }
+            Rectangle { height: 14px; }
+            SectionHeading {
+                text: "Playlists";
+                action: "New";
+                action-clicked => { Phone.dialog = "new-playlist"; }
+            }
+            for playlist in AppState.playlists: PlaylistItem { playlist: playlist; }
+            if AppState.playlists.length == 0: Text {
+                x: Phone.side;
+                width: parent.width - 2 * Phone.side;
+                text: "Make one with New, or add songs and albums to one from their ⋯ menu.";
+                font-size: 14px;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: "Library";
+        scrolled: root.scrolled;
+        TabButtons { }
+    }
+}
+
+component GenreTile inherits Rectangle {
+    in property <GenreCard> genre;
+    border-radius: 14px;
+    background: @linear-gradient(135deg, root.genre.seed 0%, root.genre.seed.darker(0.55) 100%);
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 5px;
+    drop-shadow-color: Theme.shadow;
+    // Only the tilted cover sits in the rounded clip (text in one comes out blurry).
+    Rectangle {
+        border-radius: 14px;
+        clip: true;
+        if root.genre.has-cover: Cover {
+            x: parent.width - parent.height * 0.62;
+            y: parent.height * 0.34;
+            width: parent.height * 0.76;
+            height: parent.height * 0.76;
+            radius: 8px;
+            source: root.genre.cover;
+            has-image: true;
+            transform-rotation: 18deg;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000060;
+        }
+    }
+    if ta.pressed: Rectangle {
+        border-radius: 14px;
+        background: #00000030;
+    }
+    VerticalLayout {
+        padding: 14px;
+        alignment: start;
+        spacing: 1px;
+        Text {
+            text: root.genre.name;
+            font-size: 16px;
+            font-weight: 700;
+            color: #ffffff;
+            overflow: elide;
+        }
+        Text {
+            text: root.genre.detail;
+            font-size: 12.5px;
+            color: #ffffffb0;
+        }
+    }
+    ta := TouchArea {
+        clicked => { Actions.open-genre(root.genre.name); }
+    }
+}
+
+export component GenresPage inherits Rectangle {
+    property <int> columns: Phone.columns(self.width);
+    property <length> tile-width: Phone.tile-width(self.width, root.columns);
+    property <bool> scrolled: list.content-y < -40px;
+    changed columns => { Actions.set-grid-columns(root.columns); }
+    init => { Actions.set-grid-columns(root.columns); }
+    list := ListView {
+        vertical-scrollbar-policy: always-off;
+        for row[i] in AppState.genre-rows: VerticalLayout {
+            if i == 0: VerticalLayout {
+                padding-top: Phone.top + 56px;
+                PageTitle {
+                    title: "Genres";
+                    subtitle: "Browse your library by genre";
+                }
+            }
+            HorizontalLayout {
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                spacing: Phone.gap;
+                alignment: start;
+                height: root.tile-width * 0.62;
+                for genre in row.items: GenreTile {
+                    genre: genre;
+                    width: root.tile-width;
+                }
+            }
+            Rectangle { height: i == AppState.genre-rows.length - 1 ? Phone.page-end : Phone.gap; }
+        }
+    }
+    if AppState.genre-rows.length == 0: VerticalLayout {
+        alignment: start;
+        padding-top: Phone.top + 56px;
+        PageTitle { title: "Genres"; }
+        EmptyNote {
+            title: "No genres";
+            text: "None of your songs has a genre tag.";
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: "Genres";
+        scrolled: root.scrolled;
+        back: true;
+    }
+}
+
+export component AlbumPage inherits Rectangle {
+    property <int> columns: Phone.columns(self.width);
+    property <length> tile-width: Phone.tile-width(self.width, root.columns);
+    property <length> art: Math.min(self.width - 112px, 300px);
+    property <bool> scrolled: sv.content-y < -(root.art * 0.6);
+    property <bool> current: Player.now.has-track && Player.now.album-id == AppState.album.id;
+    changed columns => { Actions.set-grid-columns(root.columns); }
+    init => { Actions.set-grid-columns(root.columns); }
+    sv := ScrollView {
+        vertical-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: sv.visible-width;
+            padding-bottom: Phone.page-end;
+            // The hero, tinted with the album's colour.
+            Rectangle {
+                background: Theme.dark
+                    ? @linear-gradient(180deg, Theme.tint 0%, Theme.tint.with-alpha(0.5) 55%, Theme.bg.with-alpha(0) 100%)
+                    : @linear-gradient(180deg, Theme.accent.with-alpha(0.26) 0%, Theme.bg.with-alpha(0) 100%);
+                VerticalLayout {
+                    padding-top: Phone.top + 64px;
+                    padding-left: Phone.side;
+                    padding-right: Phone.side;
+                    padding-bottom: 18px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Cover {
+                            width: root.art;
+                            height: root.art;
+                            radius: 14px;
+                            source: AppState.album.cover;
+                            has-image: AppState.album.has-cover;
+                            seed: AppState.album.seed;
+                            drop-shadow-blur: 36px;
+                            drop-shadow-offset-y: 16px;
+                            drop-shadow-color: Theme.shadow;
+                        }
+                    }
+                    Rectangle { height: 22px; }
+                    Text {
+                        text: AppState.album.title;
+                        font-size: 24px;
+                        font-weight: 750;
+                        letter-spacing: -0.6px;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 4px; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Text {
+                            text: AppState.album.artist;
+                            font-size: 16px;
+                            font-weight: 600;
+                            color: artist-ta.pressed ? Theme.accent.darker(0.2) : Theme.accent;
+                            overflow: elide;
+                            artist-ta := TouchArea {
+                                clicked => { Actions.open-artist(AppState.album.artist); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 4px; }
+                    Text {
+                        text: AppState.album.meta;
+                        font-size: 13px;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if AppState.album.tags.length > 0 || AppState.album.hires: HorizontalLayout {
+                        padding-top: 12px;
+                        alignment: center;
+                        spacing: 6px;
+                        for tag in AppState.album.tags: Tag { text: tag; }
+                        if AppState.album.hires: Tag {
+                            text: "Hi-Res";
+                            highlight: true;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                // Centred, and no wider than 520 px on a tablet.
+                padding-left: Math.max(Phone.side, (root.width - 520px) / 2);
+                padding-right: Math.max(Phone.side - 8px, (root.width - 520px) / 2);
+                padding-bottom: 12px;
+                spacing: 12px;
+                cross-axis-alignment: center;
+                Pill {
+                    horizontal-stretch: 1;
+                    text: root.current && Player.playing ? "Pause" : "Play";
+                    other-text: "Pause";
+                    icon: root.current && Player.playing ? Icons.pause : Icons.play;
+                    primary: true;
+                    clicked => {
+                        if (root.current) {
+                            Actions.toggle-play();
+                        } else {
+                            Actions.play-album(AppState.album.id, false);
+                        }
+                    }
+                }
+                Pill {
+                    horizontal-stretch: 1;
+                    text: "Shuffle";
+                    icon: Icons.shuffle;
+                    clicked => { Actions.play-album(AppState.album.id, true); }
+                }
+                TapIcon {
+                    icon: Icons.more;
+                    clicked => {
+                        Phone.open-album({
+                            id: AppState.album.id,
+                            title: AppState.album.title,
+                            artist: AppState.album.artist,
+                            cover: AppState.album.small-cover,
+                            has-cover: AppState.album.has-cover,
+                            seed: AppState.album.seed,
+                            playing: root.current,
+                        });
+                    }
+                }
+            }
+            for row in AppState.album-tracks: VerticalLayout {
+                if row.disc-header != "": Text {
+                    x: Phone.side;
+                    height: 40px;
+                    text: row.disc-header;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: Theme.text-2;
+                    vertical-alignment: bottom;
+                }
+                TrackItem {
+                    track: row;
+                    context: "album";
+                    numbered: true;
+                }
+            }
+            if AppState.album.note != "": Text {
+                x: Phone.side;
+                width: parent.width - 2 * Phone.side;
+                height: self.preferred-height + 28px;
+                text: AppState.album.note;
+                font-size: 12.5px;
+                color: Theme.text-3;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            if AppState.more-albums.length > 0: VerticalLayout {
+                padding-top: 12px;
+                spacing: 6px;
+                SectionHeading { text: AppState.more-title; }
+                TileRows {
+                    rows: AppState.more-albums;
+                    tile-width: root.tile-width;
+                }
+            }
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: AppState.album.title;
+        scrolled: root.scrolled;
+        back: true;
+    }
+}
+
+export component ArtistPage inherits Rectangle {
+    property <int> columns: Phone.columns(self.width);
+    property <length> tile-width: Phone.tile-width(self.width, root.columns);
+    property <bool> scrolled: sv.content-y < -150px;
+    property <bool> current: Player.now.has-track && AppState.list-header.source != ""
+        && Player.source == AppState.list-header.source;
+    changed columns => { Actions.set-grid-columns(root.columns); }
+    init => { Actions.set-grid-columns(root.columns); }
+    sv := ScrollView {
+        vertical-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: sv.visible-width;
+            padding-bottom: Phone.page-end;
+            Rectangle {
+                background: Theme.dark
+                    ? @linear-gradient(180deg, Theme.tint.with-alpha(0.9) 0%, Theme.bg.with-alpha(0) 100%)
+                    : @linear-gradient(180deg, Theme.accent.with-alpha(0.22) 0%, Theme.bg.with-alpha(0) 100%);
+                VerticalLayout {
+                    padding-top: Phone.top + 64px;
+                    padding-left: Phone.side;
+                    padding-right: Phone.side;
+                    padding-bottom: 20px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Cover {
+                            width: 168px;
+                            height: 168px;
+                            round: true;
+                            source: AppState.list-header.cover;
+                            has-image: AppState.list-header.has-cover;
+                            seed: AppState.list-header.seed;
+                            drop-shadow-blur: 30px;
+                            drop-shadow-offset-y: 12px;
+                            drop-shadow-color: Theme.shadow;
+                        }
+                    }
+                    Rectangle { height: 18px; }
+                    Text {
+                        text: AppState.list-header.title;
+                        font-size: 28px;
+                        font-weight: 750;
+                        letter-spacing: -0.8px;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 4px; }
+                    Text {
+                        text: AppState.list-header.subtitle;
+                        font-size: 13px;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            PlayRow {
+                current: root.current;
+                play => { Actions.play-list(false); }
+                shuffle => { Actions.play-list(true); }
+            }
+            Rectangle { height: 10px; }
+            if AppState.tracks.length > 0: SectionHeading { text: "Most played"; }
+            for row in AppState.tracks: TrackItem {
+                track: row;
+                context: "list";
+            }
+            SectionHeading { text: "Albums"; }
+            TileRows {
+                rows: AppState.artist-album-rows;
+                tile-width: root.tile-width;
+            }
+        }
+    }
+    TopBar {
+        y: 0px;
+        title: AppState.list-header.title;
+        scrolled: root.scrolled;
+        back: true;
+    }
+}

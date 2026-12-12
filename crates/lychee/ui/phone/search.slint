@@ -1,0 +1,190 @@
+// Search: the desktop's command palette, as a page. It finds albums, artists, songs and playlists
+// (the phone leaves the palette's commands out).
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppState, Actions, PaletteItem } from "../state.slint";
+import { Cover } from "../widgets.slint";
+import { ListView } from "std-widgets.slint";
+import { Phone, PressArea, TapIcon } from "kit.slint";
+
+component ResultRow inherits Rectangle {
+    in property <PaletteItem> item;
+    in property <int> index;
+    height: 64px;
+    background: press.pressed ? Theme.text.with-alpha(0.06) : transparent;
+    press := PressArea {
+        // A tap opens albums, artists and playlists and plays songs; a long press queues it next.
+        tapped => { Actions.palette-activate(root.index, false); }
+        long-pressed => { Actions.palette-activate(root.index, true); }
+    }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: Phone.side;
+        padding-right: Phone.side;
+        spacing: 14px;
+        Cover {
+            width: 48px;
+            height: 48px;
+            radius: 9px;
+            round: root.item.kind == "artist";
+            source: root.item.cover;
+            has-image: root.item.has-cover;
+            seed: root.item.seed;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-size: 15.5px;
+                font-weight: 500;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.subtitle;
+                font-size: 13px;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        if root.item.kind != "track": Image {
+            source: Icons.chev-r;
+            colorize: Theme.text-3;
+            width: 18px;
+            height: 18px;
+        }
+    }
+}
+
+export component SearchPage inherits Rectangle {
+    callback close();
+    background: Theme.bg;
+    TouchArea { }
+    VerticalLayout {
+        padding-top: Phone.top + 6px;
+        HorizontalLayout {
+            height: 60px;
+            padding-left: Phone.side - 4px;
+            padding-right: 8px;
+            spacing: 4px;
+            cross-axis-alignment: center;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 48px;
+                border-radius: 24px;
+                background: Theme.surface-2;
+                border-width: 1.5px;
+                border-color: input.has-focus ? Theme.accent : Theme.border;
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: 16px;
+                    padding-right: 4px;
+                    spacing: 10px;
+                    Image {
+                        source: Icons.search;
+                        colorize: Theme.text-3;
+                        width: 19px;
+                        height: 19px;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        input := TextInput {
+                            width: 100%;
+                            height: 100%;
+                            text: AppState.palette-query;
+                            font-size: 16.5px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: Theme.accent.with-alpha(0.35);
+                            edited => {
+                                AppState.palette-selected = 0;
+                                Actions.palette-query-changed(self.text);
+                            }
+                            accepted => {
+                                if (AppState.palette-items.length > 0) {
+                                    Actions.palette-activate(0, false);
+                                }
+                            }
+                            init => { self.focus(); }
+                        }
+                        if input.text == "": Text {
+                            x: 0px;
+                            width: 100%;
+                            text: "Albums, artists, songs, playlists";
+                            font-size: 16.5px;
+                            color: Theme.text-3;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if input.text != "": TapIcon {
+                        icon: Icons.x;
+                        icon-size: 18px;
+                        size: 40px;
+                        ink: Theme.text-2;
+                        clicked => {
+                            input.text = "";
+                            Actions.palette-query-changed("");
+                            input.focus();
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: cancel.preferred-width + 24px;
+                height: 44px;
+                border-radius: 22px;
+                background: cancel-ta.pressed ? Theme.text.with-alpha(0.08) : transparent;
+                cancel := Text {
+                    text: "Cancel";
+                    font-size: 15.5px;
+                    font-weight: 600;
+                    color: Theme.accent;
+                }
+                cancel-ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if AppState.palette-items.length == 0: Text {
+                y: 40px;
+                x: Phone.side;
+                width: parent.width - 2 * Phone.side;
+                height: self.preferred-height;
+                text: AppState.palette-query == "" ? "Search everything in your library." : "Nothing matches “" + AppState.palette-query + "”.";
+                font-size: 15px;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            ListView {
+                vertical-scrollbar-policy: always-off;
+                for item[i] in AppState.palette-items: VerticalLayout {
+                    if item.section != "": Text {
+                        x: Phone.side;
+                        height: 40px;
+                        text: item.section;
+                        font-size: 13px;
+                        font-weight: 650;
+                        color: Theme.text-2;
+                        vertical-alignment: bottom;
+                    }
+                    ResultRow {
+                        item: item;
+                        index: i;
+                    }
+                    if i == AppState.palette-items.length - 1: Rectangle {
+                        height: Math.max(Phone.keyboard, Phone.bottom) + 24px;
+                    }
+                }
+            }
+        }
+    }
+}

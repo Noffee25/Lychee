@@ -6,6 +6,10 @@
 //! * `LYCHEE_SCREENSHOT_MINI=mini.png` to also render the mini player.
 //! * `LYCHEE_SCREENSHOT_HOVER=700,872` to put the pointer somewhere first (hover states).
 //! * `LYCHEE_SCREENSHOT_CLICK=816,1206` to click once before the render (open a dropdown).
+//! * `LYCHEE_SCREENSHOT_SCALE=2` renders at that scale factor (the size is in physical pixels), for
+//!   phone-sized shots: `LYCHEE_SCREENSHOT_SIZE=824x1830 LYCHEE_SCREENSHOT_SCALE=2` is 412 × 915.
+//! * With the phone interface (`LYCHEE_PHONE_UI=1`), `LYCHEE_SCREENSHOT_INSETS=48,24` pretends there
+//!   are a status bar and a navigation bar that tall.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -48,6 +52,20 @@ pub fn capture(ui: &AppWindow, dispatcher: &Rc<Dispatcher>, out: &Path) -> anyho
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))))
         .unwrap_or((1440u32, 900u32));
+    if let Some(scale) = std::env::var("LYCHEE_SCREENSHOT_SCALE").ok().and_then(|s| s.parse::<f32>().ok()) {
+        if let Some(win) = WINDOWS.with(|ws| ws.borrow().first().cloned()) {
+            win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        }
+    }
+    #[cfg(phone_ui)]
+    if let Some((top, bottom)) = std::env::var("LYCHEE_SCREENSHOT_INSETS").ok().and_then(|v| {
+        let (t, b) = v.split_once(',')?;
+        Some((t.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
+    }) {
+        let phone = ui.global::<crate::Phone>();
+        phone.set_fake_top(top);
+        phone.set_fake_bottom(bottom);
+    }
     ui.window().set_size(slint::PhysicalSize::new(w, h));
     ui.show()?;
     settle(dispatcher, 0);

@@ -1,11 +1,16 @@
 [package]
 name = "lychee"
-description = "A modern, beautiful music player for Linux and Windows"
+description = "A modern, beautiful music player for Linux, Windows, macOS and Android"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 build = "build.rs"
+
+# The desktop binary is a thin wrapper around the library. Android loads the library itself
+# (`packaging/android/build-apk.sh` builds it as a cdylib, liblychee.so).
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "lychee"
@@ -19,17 +24,7 @@ lychee-lastfm.workspace = true
 lychee-platform.workspace = true
 lychee-tagger.workspace = true
 lychee-lookup.workspace = true
-slint = { version = "1.18", default-features = false, features = [
-    "std",
-    "backend-winit",
-    "renderer-femtovg",
-    "renderer-software",
-    "accessibility",
-    "compat-1-2",
-    "raw-window-handle-06",
-    "unstable-winit-030",
-] }
-rfd = "0.15"
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2"] }
 lru = "0.19"
 toml = "1"
 anyhow.workspace = true
@@ -40,6 +35,21 @@ serde.workspace = true
 image.workspace = true
 directories.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.18", default-features = false, features = [
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+    "raw-window-handle-06",
+    "unstable-winit-030",
+] }
+rfd = "0.15"
+
+# The Android backend draws with Skia (prebuilt by rust-skia, downloaded at build time).
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.18", default-features = false, features = ["backend-android-activity-06"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

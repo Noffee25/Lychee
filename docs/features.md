@@ -1,7 +1,7 @@
 # Lychee: feature list
 
-Lychee is a local-library music player for Linux, Windows and macOS, written in Rust, with a modern custom UI
-(the "Flow" design, see `design/`). Features are grouped by milestone.
+Lychee is a local-library music player for Linux, Windows, macOS and Android, written in Rust, with a modern
+custom UI (the "Flow" design, see `design/`). Features are grouped by milestone.
 `[x]` means done in the current code; `[ ]` means planned.
 
 ## Principles
@@ -176,6 +176,40 @@ Lychee is a local-library music player for Linux, Windows and macOS, written in 
   without the AppIndicator extension) closing quits as usual, so Lychee never disappears without a way back.
 - [ ] Desktop notifications on track change
 
+### Android
+- [x] An APK for Android 8 and newer (64-bit ARM), built by the release workflow and signed with the project's key,
+  so new versions install over old ones and keep the library
+- [x] The phone interface (`ui/phone/`), in the Flow design and on the desktop's controller: Albums, Artists,
+  Songs and Library tabs, album and artist pages with tinted headers, playlists, Favorites, Recently Added,
+  Genres and History; light and dark follow the system (or the theme picked in Settings)
+- [x] A mini player above the tabs (tap or swipe up for Now Playing) and a full-screen Now Playing: the cover as
+  large as fits, a seek bar that grows under the finger, shuffle and repeat, ♥, and the format. Swipe the cover
+  sideways to skip, or down to close it. The middle switches to synced lyrics (tap a line to jump there) or the
+  queue (tap a song to play it, remove songs, clear what you queued, save the queue as a playlist)
+- [x] Bottom sheets with every song's and album's actions (tap "⋯" or hold the row): play next, add to queue,
+  add to a playlist (or a new one), go to the album or artist, remove from a playlist. Playlists sort, rename,
+  duplicate and delete from their sheet, with undo in the toast
+- [x] Search across albums, artists, songs and playlists (the desktop's fuzzy matcher)
+- [x] Settings: library folders (the system folder picker), rescanning, appearance and colour themes, Last.fm,
+  and an Audio page with mono audio, crossfeed, the ten-band equalizer (drag the curve) and volume levelling
+- [x] A welcome screen that asks for access to music and scans the Music folder straight away. With "All files
+  access" (optional) Lychee also reads cover images and `.lrc` lyrics kept next to the songs
+- [x] **The playback notification:** the cover, title, artist and album, tinted with the album's colour on the
+  Android versions that colour media notifications; previous, play/pause, next and ♥ (three of them in the
+  compact view), and a seek bar on Android 13 and newer. While paused it can be swiped away. The same media
+  session drives the lock screen, Quick Settings' player, Bluetooth and wired headset buttons, car stereos and
+  watches
+- [x] Keeps playing in the background (a media playback foreground service while music plays), and Back on the
+  first page leaves Lychee running behind. The volume keys set the media volume; Lychee itself plays at full scale
+- [x] Pauses for calls and other apps' audio (and resumes after a short interruption), and when headphones are
+  unplugged
+- [x] Edge-to-edge drawing under the status and navigation bars, an adaptive and themed (monochrome) app icon,
+  the status bar icon in the notification, portrait on phones, and any orientation on tablets
+- [ ] The tag editor on a phone (the desktop's needs a mouse and a large window)
+- [ ] 32-bit ARM and x86 builds (the build script takes them; the release only builds 64-bit ARM)
+- [ ] Android Auto (it needs a media browser service)
+- [ ] Reordering the queue by dragging, as on the desktop
+
 ### Last.fm
 - [x] Connect through the browser (desktop auth flow; no password stored)
 - [x] "Now playing" updates
@@ -216,4 +250,5 @@ Lychee is a local-library music player for Linux, Windows and macOS, written in 
 
 ## Not planned
 - Streaming-service features: recommendations, "You might also like", algorithmic home screens
-- Clients for DRM streaming services, video playback, CD ripping, mobile apps
+- Clients for DRM streaming services, video playback, CD ripping
+- An iPhone app (Apple's rules for side-loading make an unsigned build useless to most people)

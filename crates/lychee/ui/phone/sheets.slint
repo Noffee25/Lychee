@@ -1,0 +1,505 @@
+// Bottom sheets (what can be done with a song, an album, a playlist, or what's playing) and the
+// dialog that names a playlist.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppState, Actions, Player } from "../state.slint";
+import { Cover } from "../widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Phone, TapIcon, Pill } from "kit.slint";
+
+// One action in a sheet. Choosing it closes the sheet first.
+component SheetRow inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback chosen();
+    height: 54px;
+    background: ta.pressed && root.enabled ? Theme.text.with-alpha(0.07) : transparent;
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: 24px;
+        padding-right: 20px;
+        spacing: 18px;
+        Image {
+            source: root.icon;
+            colorize: !root.enabled ? Theme.text-3 : root.danger ? Theme.danger : Theme.text-2;
+            width: 22px;
+            height: 22px;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            font-size: 16px;
+            color: !root.enabled ? Theme.text-3 : root.danger ? Theme.danger : Theme.text;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            Phone.sheet = "";
+            root.chosen();
+        }
+    }
+}
+
+// The sheet itself: a handle, what it's about, and its actions (the children). It slides up when
+// it opens.
+component SheetPanel inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> cover;
+    in property <bool> has-cover;
+    in property <color> seed: #3a3a46;
+    in property <bool> round-cover;
+    in property <bool> show-cover: true;
+    // The height of the screen it slides up from (a component can't read its parent's).
+    in property <length> host-height;
+    property <bool> shown;
+    init => { root.shown = true; }
+    y: root.shown ? root.host-height - self.height : root.host-height;
+    height: body.preferred-height;
+    animate y { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    background: Theme.surface;
+    border-top-left-radius: 22px;
+    border-top-right-radius: 22px;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: Theme.shadow;
+    // Touches on the panel stay on it.
+    TouchArea { }
+    body := VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: Phone.bottom + 10px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 38px;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.text.with-alpha(0.22);
+            }
+        }
+        HorizontalLayout {
+            cross-axis-alignment: center;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            if root.show-cover: Cover {
+                width: 52px;
+                height: 52px;
+                radius: 9px;
+                round: root.round-cover;
+                source: root.cover;
+                has-image: root.has-cover;
+                seed: root.seed;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.title;
+                    font-size: 16.5px;
+                    font-weight: 650;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                if root.subtitle != "": Text {
+                    text: root.subtitle;
+                    font-size: 13.5px;
+                    color: Theme.text-3;
+                    overflow: elide;
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        Rectangle { height: 6px; }
+        @children
+    }
+}
+
+// Sort orders for a playlist, as small pills in a row.
+component SortPills inherits Flickable {
+    height: 46px;
+    content-height: 46px;
+    content-width: row.preferred-width;
+    interactive: row.preferred-width > self.width;
+    row := HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
+        for choice in [
+            { label: "Title", command: "sort-title" },
+            { label: "Artist", command: "sort-artist" },
+            { label: "Album", command: "sort-album" },
+            { label: "Length", command: "sort-duration" },
+            { label: "Reverse", command: "reverse" },
+        ]: Rectangle {
+            y: 5px;
+            height: 36px;
+            width: label.preferred-width + 28px;
+            border-radius: 18px;
+            background: pill-ta.pressed ? Theme.pressed : Theme.surface-2;
+            border-width: 1px;
+            border-color: Theme.border-2;
+            label := Text {
+                text: choice.label;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            pill-ta := TouchArea {
+                clicked => {
+                    Phone.sheet = "";
+                    Actions.playlist-command(choice.command, AppState.list-header.id);
+                }
+            }
+        }
+    }
+}
+
+export component Sheets inherits Rectangle {
+    // The dimmed page behind; a tap there closes the sheet.
+    Rectangle {
+        background: Theme.scrim;
+        TouchArea {
+            clicked => { Phone.sheet = ""; }
+        }
+    }
+    if Phone.sheet == "track": SheetPanel {
+        host-height: root.height;
+        title: Phone.sheet-track.title;
+        subtitle: Phone.sheet-track.album != "" ? Phone.sheet-track.artist + " · " + Phone.sheet-track.album : Phone.sheet-track.artist;
+        cover: Phone.sheet-track.cover;
+        has-cover: Phone.sheet-track.has-cover;
+        SheetRow {
+            label: "Play next";
+            icon: Icons.play-next;
+            chosen => { Actions.track-action("play-next", Phone.sheet-track.id); }
+        }
+        SheetRow {
+            label: "Add to queue";
+            icon: Icons.plus-square;
+            chosen => { Actions.track-action("add-queue", Phone.sheet-track.id); }
+        }
+        SheetRow {
+            label: "Add to playlist…";
+            icon: Icons.list;
+            chosen => { Phone.add-to-playlist("track", Phone.sheet-track.id); }
+        }
+        SheetRow {
+            label: Phone.sheet-track.liked ? "Remove from Favorites" : "Add to Favorites";
+            icon: Phone.sheet-track.liked ? Icons.heart-fill : Icons.heart;
+            chosen => { Actions.track-action("like", Phone.sheet-track.id); }
+        }
+        if AppState.page != "album" || Phone.sheet-context != "album": SheetRow {
+            label: "Go to album";
+            icon: Icons.disc;
+            chosen => { Actions.track-action("go-album", Phone.sheet-track.id); }
+        }
+        SheetRow {
+            label: "Go to artist";
+            icon: Icons.user;
+            chosen => { Actions.track-action("go-artist", Phone.sheet-track.id); }
+        }
+        if Phone.sheet-in-playlist: SheetRow {
+            label: "Remove from this playlist";
+            icon: Icons.trash;
+            danger: true;
+            chosen => { Actions.track-action("remove-from-playlist", Phone.sheet-track.index); }
+        }
+    }
+    if Phone.sheet == "album": SheetPanel {
+        host-height: root.height;
+        title: Phone.sheet-album.title;
+        subtitle: Phone.sheet-album.artist;
+        cover: Phone.sheet-album.cover;
+        has-cover: Phone.sheet-album.has-cover;
+        seed: Phone.sheet-album.seed;
+        SheetRow {
+            label: Phone.sheet-album.playing && Player.playing ? "Pause" : "Play";
+            icon: Phone.sheet-album.playing && Player.playing ? Icons.pause : Icons.play;
+            chosen => {
+                if (Phone.sheet-album.playing) {
+                    Actions.toggle-play();
+                } else {
+                    Actions.play-album(Phone.sheet-album.id, false);
+                }
+            }
+        }
+        SheetRow {
+            label: "Shuffle";
+            icon: Icons.shuffle;
+            chosen => { Actions.play-album(Phone.sheet-album.id, true); }
+        }
+        SheetRow {
+            label: "Play next";
+            icon: Icons.play-next;
+            chosen => { Actions.album-action("play-next", Phone.sheet-album.id); }
+        }
+        SheetRow {
+            label: "Add to queue";
+            icon: Icons.plus-square;
+            chosen => { Actions.album-action("add-queue", Phone.sheet-album.id); }
+        }
+        SheetRow {
+            label: "Add to playlist…";
+            icon: Icons.list;
+            chosen => { Phone.add-to-playlist("album", Phone.sheet-album.id); }
+        }
+        if AppState.page != "artist": SheetRow {
+            label: "Go to artist";
+            icon: Icons.user;
+            chosen => { Actions.album-action("go-artist", Phone.sheet-album.id); }
+        }
+    }
+    if Phone.sheet == "now": SheetPanel {
+        host-height: root.height;
+        title: Player.now.title;
+        subtitle: Player.now.artist + " · " + Player.now.album;
+        cover: Player.now.small-cover;
+        has-cover: Player.now.has-cover;
+        seed: Player.now.seed;
+        SheetRow {
+            label: "Add to playlist…";
+            icon: Icons.list;
+            chosen => { Phone.add-to-playlist("track", Player.now.id); }
+        }
+        SheetRow {
+            label: "Go to album";
+            icon: Icons.disc;
+            chosen => {
+                Phone.player-open = false;
+                Actions.open-album(Player.now.album-id);
+            }
+        }
+        SheetRow {
+            label: "Go to artist";
+            icon: Icons.user;
+            chosen => {
+                Phone.player-open = false;
+                Actions.open-artist(Player.now.artist);
+            }
+        }
+        SheetRow {
+            label: "Lyrics";
+            icon: Icons.lyrics;
+            chosen => { Phone.player-view = "lyrics"; }
+        }
+        SheetRow {
+            label: "Up next";
+            icon: Icons.queue;
+            chosen => { Phone.player-view = "queue"; }
+        }
+    }
+    if Phone.sheet == "add-to-playlist": SheetPanel {
+        host-height: root.height;
+        title: "Add to playlist";
+        show-cover: false;
+        SheetRow {
+            label: "New playlist";
+            icon: Icons.plus;
+            chosen => { Actions.add-to-playlist(-1, Phone.add-what, Phone.add-id); }
+        }
+        // Many playlists scroll inside the sheet.
+        sv := ScrollView {
+            vertical-scrollbar-policy: always-off;
+            height: Math.min(rows.preferred-height, 360px);
+            content-width: self.visible-width;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                width: sv.visible-width;
+                for playlist in AppState.playlists: Rectangle {
+                    height: 60px;
+                    background: row-ta.pressed ? Theme.text.with-alpha(0.07) : transparent;
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 14px;
+                        Cover {
+                            width: 44px;
+                            height: 44px;
+                            radius: 8px;
+                            source: playlist.cover;
+                            has-image: playlist.has-cover;
+                            tiles: playlist.covers;
+                            seed: playlist.seed;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            alignment: center;
+                            Text {
+                                text: playlist.name;
+                                font-size: 15.5px;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: playlist.count == 1 ? "1 song" : playlist.count + " songs";
+                                font-size: 13px;
+                                color: Theme.text-3;
+                            }
+                        }
+                    }
+                    row-ta := TouchArea {
+                        clicked => {
+                            Phone.sheet = "";
+                            Actions.add-to-playlist(playlist.id, Phone.add-what, Phone.add-id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if Phone.sheet == "playlist": SheetPanel {
+        host-height: root.height;
+        title: AppState.list-header.title;
+        subtitle: AppState.list-header.subtitle;
+        cover: AppState.list-header.cover;
+        has-cover: AppState.list-header.has-cover;
+        seed: AppState.list-header.seed;
+        SheetRow {
+            label: "Play next";
+            icon: Icons.play-next;
+            enabled: AppState.tracks.length > 0;
+            chosen => { Actions.playlist-command("play-next", AppState.list-header.id); }
+        }
+        SheetRow {
+            label: "Add to queue";
+            icon: Icons.plus-square;
+            enabled: AppState.tracks.length > 0;
+            chosen => { Actions.playlist-command("add-queue", AppState.list-header.id); }
+        }
+        SheetRow {
+            label: "Rename";
+            icon: Icons.edit;
+            chosen => { Phone.dialog = "rename-playlist"; }
+        }
+        if AppState.tracks.length > 1: Text {
+            x: 24px;
+            height: 30px;
+            text: "Sort by";
+            font-size: 12.5px;
+            font-weight: 600;
+            color: Theme.text-3;
+            vertical-alignment: bottom;
+        }
+        if AppState.tracks.length > 1: SortPills { }
+        SheetRow {
+            label: AppState.list-header.duplicates > 0 ? "Remove duplicates (" + AppState.list-header.duplicates + ")" : "Remove duplicates";
+            icon: Icons.wand;
+            enabled: AppState.list-header.duplicates > 0;
+            chosen => { Actions.playlist-command("dedupe", AppState.list-header.id); }
+        }
+        SheetRow {
+            label: "Duplicate playlist";
+            icon: Icons.plus-square;
+            chosen => { Actions.playlist-command("duplicate", AppState.list-header.id); }
+        }
+        SheetRow {
+            label: "Delete playlist";
+            icon: Icons.trash;
+            danger: true;
+            chosen => { Actions.playlist-command("delete", AppState.list-header.id); }
+        }
+    }
+}
+
+// Names a new playlist or renames the open one. It sits above the keyboard.
+export component NameDialog inherits Rectangle {
+    property <bool> renaming: Phone.dialog == "rename-playlist";
+    function confirm() {
+        if (input.text != "") {
+            if (root.renaming) {
+                Actions.rename-playlist(AppState.list-header.id, input.text);
+            } else {
+                Actions.create-playlist(input.text);
+            }
+        }
+        Phone.dialog = "";
+    }
+    Rectangle {
+        background: Theme.scrim;
+        TouchArea {
+            clicked => { Phone.dialog = ""; }
+        }
+    }
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Math.max(Phone.top + 16px, (parent.height - Phone.keyboard - self.height) / 2);
+        width: Math.min(parent.width - 40px, 380px);
+        height: body.preferred-height;
+        border-radius: 22px;
+        background: Theme.surface;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 22px;
+            spacing: 18px;
+            Text {
+                text: root.renaming ? "Rename playlist" : "New playlist";
+                font-size: 19px;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            Rectangle {
+                height: 52px;
+                border-radius: 14px;
+                background: Theme.surface-2;
+                border-width: 1.5px;
+                border-color: input.has-focus ? Theme.accent : Theme.border-2;
+                input := TextInput {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    height: 100%;
+                    text: root.renaming ? AppState.list-header.title : "";
+                    font-size: 16.5px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.35);
+                    accepted => { root.confirm(); }
+                    init => {
+                        self.focus();
+                        self.select-all();
+                    }
+                }
+                if input.text == "": Text {
+                    x: 16px;
+                    text: "Playlist name";
+                    font-size: 16.5px;
+                    color: Theme.text-3;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                Pill {
+                    text: "Cancel";
+                    has-icon: false;
+                    pill-height: 44px;
+                    clicked => { Phone.dialog = ""; }
+                }
+                Pill {
+                    text: root.renaming ? "Rename" : "Create";
+                    has-icon: false;
+                    primary: true;
+                    pill-height: 44px;
+                    enabled: input.text != "";
+                    clicked => { root.confirm(); }
+                }
+            }
+        }
+    }
+}

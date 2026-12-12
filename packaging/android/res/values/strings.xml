@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lychee</string>
+    <string name="channel_playback">Playback</string>
+    <string name="channel_playback_description">What\'s playing, with its controls</string>
+    <string name="previous">Previous</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="like">Add to Favorites</string>
+    <string name="unlike">Remove from Favorites</string>
+    <string name="shuffle_on">Shuffle</string>
+    <string name="shuffle_off">Stop shuffling</string>
+</resources>

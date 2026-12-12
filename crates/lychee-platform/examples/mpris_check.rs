@@ -13,6 +13,7 @@ fn main() {
         album_artist: "Hollow Coast".into(),
         duration_ms: 252_000,
         art_path: None,
+        liked: false,
     }));
     controls.set_playback(lychee_platform::Playback::Paused);
     controls.set_position(134_000);

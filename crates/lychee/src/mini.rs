@@ -6,6 +6,10 @@
 //! "always on top". The two talk over the helper's stdin and stdout: the player state goes down
 //! as JSON lines and button presses come back as single words. The tray's drop-down player
 //! (`tray.rs`) uses the same plumbing ([`External`], [`MiniState`]).
+//!
+//! Android has no mini player; only the state it shares with the tray is used there.
+
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
@@ -18,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use slint::{Color, ComponentHandle, Image};
 
 use crate::images::{self, Size};
-use crate::{Actions, MiniWindow, NowPlaying, Player, Theme};
+use crate::{MiniWindow, NowPlaying, Player, Theme};
 
 /// Everything the mini player shows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -107,12 +111,15 @@ pub enum HelperEvent {
 /// button release that ends the move never reaches Slint. The drag area would then keep its
 /// pointer grab and swallow every later click, so reset Slint's pointer state right away.
 pub fn start_drag(mini: &MiniWindow) {
-    use slint::winit_030::WinitWindowAccessor;
-    mini.window().with_winit_window(|w| {
-        if let Err(e) = w.drag_window() {
-            tracing::debug!("drag_window: {e}");
-        }
-    });
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        mini.window().with_winit_window(|w| {
+            if let Err(e) = w.drag_window() {
+                tracing::debug!("drag_window: {e}");
+            }
+        });
+    }
     let weak = mini.as_weak();
     slint::Timer::single_shot(Duration::ZERO, move || {
         if let Some(mini) = weak.upgrade() {
@@ -127,6 +134,10 @@ pub fn start_drag(mini: &MiniWindow) {
 /// manager has started managing it, and mutter drops it. Repeat it once the window is up (the
 /// request is idempotent, so a few tries cost nothing).
 pub fn keep_on_top(mini: &MiniWindow) {
+    // A phone shows one window at a time.
+    #[cfg(target_os = "android")]
+    let _ = mini;
+    #[cfg(not(target_os = "android"))]
     for delay in [120, 600, 1500] {
         let weak = mini.as_weak();
         slint::Timer::single_shot(Duration::from_millis(delay), move || {
@@ -138,12 +149,43 @@ pub fn keep_on_top(mini: &MiniWindow) {
 }
 
 /// True if the window is a native Wayland surface.
+#[cfg(not(target_os = "android"))]
 pub fn is_wayland(window: &slint::Window) -> bool {
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     window
         .with_winit_window(|w| w.window_handle().is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_))))
         .unwrap_or(false)
+}
+
+#[cfg(target_os = "android")]
+pub fn is_wayland(_window: &slint::Window) -> bool {
+    false
+}
+
+/// Minimise a window (the main window while the mini player is up).
+pub fn minimize(window: &slint::Window) {
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        window.with_winit_window(|w| w.set_minimized(true));
+    }
+    #[cfg(target_os = "android")]
+    let _ = window;
+}
+
+/// Un-minimise a window and give it the focus.
+pub fn restore_and_focus(window: &slint::Window) {
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        window.with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    }
+    #[cfg(target_os = "android")]
+    let _ = window;
 }
 
 // -------------------------------------------------------------------------------------------
@@ -214,7 +256,7 @@ impl External {
     }
 
     /// Start the helper again (after it quit), with the state it last had.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     pub fn respawn(mut self, args: &[&str]) -> std::io::Result<External> {
         let mut helper = External::spawn(args)?;
         if let Some(json) = self.last.take() {
@@ -254,10 +296,11 @@ thread_local! {
 }
 
 /// Entry point of `lychee --mini-player`.
+#[cfg(not(target_os = "android"))]
 pub fn run_helper() -> anyhow::Result<()> {
     select_x11_backend()?;
     let mini = MiniWindow::new()?;
-    let actions = mini.global::<Actions>();
+    let actions = mini.global::<crate::Actions>();
     actions.on_toggle_play(|| say(MiniCommand::TogglePlay.word()));
     actions.on_next(|| say(MiniCommand::Next.word()));
     actions.on_previous(|| say(MiniCommand::Previous.word()));
@@ -309,6 +352,7 @@ pub(crate) fn say(word: &str) {
     let _ = out.flush();
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn select_x11_backend() -> anyhow::Result<()> {
     use slint::winit_030::winit;
     #[allow(unused_mut)]

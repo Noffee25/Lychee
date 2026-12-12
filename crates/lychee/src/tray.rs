@@ -8,6 +8,10 @@
 //!
 //! The drop-down closes when it loses the focus, on Esc, on another click on the icon, and on
 //! macOS (where opening it doesn't take the focus from the app in front) on a click elsewhere.
+//!
+//! Android has none: the playback notification takes its place.
+
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use std::time::Duration;
 
@@ -56,7 +60,7 @@ pub fn tooltip(state: &MiniState) -> String {
 
 /// What the helper tells the player (Linux): what the drop-down asks for, and whether the icon
 /// is in a tray.
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "android")))))]
 #[derive(Debug, PartialEq)]
 pub enum TrayCommand {
     TogglePlay,
@@ -70,7 +74,7 @@ pub enum TrayCommand {
     Shown(bool),
 }
 
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "android")))))]
 impl TrayCommand {
     /// The helper's words: `toggle-play`, `next`, `previous`, `seek 0.5`, `open-main [TOKEN]`,
     /// `quit`, `shown`, `no-tray`.
@@ -106,10 +110,10 @@ impl TrayCommand {
 // -------------------------------------------------------------------------------------------
 // Linux: the helper process
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub use linux::*;
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod linux {
     use std::cell::RefCell;
     use std::io::BufRead;
@@ -428,6 +432,37 @@ mod linux {
             RawWindowHandle::Xcb(h) => Some(h.window.get()),
             _ => None,
         })?
+    }
+}
+
+// -------------------------------------------------------------------------------------------
+// Android: no tray; the playback notification does its job (see `lychee_platform::android`).
+
+#[cfg(target_os = "android")]
+pub use none::*;
+
+#[cfg(target_os = "android")]
+mod none {
+    use crate::mini::MiniState;
+
+    #[derive(Default)]
+    pub struct Tray;
+
+    impl Tray {
+        pub fn start(&mut self, _wayland: bool) {}
+
+        pub fn stop(&mut self) {}
+
+        /// Never says either way, so Settings don't report a missing tray.
+        pub fn shown(&self) -> Option<bool> {
+            None
+        }
+
+        pub fn running(&self) -> bool {
+            false
+        }
+
+        pub fn sync(&mut self, _state: &MiniState) {}
     }
 }
 

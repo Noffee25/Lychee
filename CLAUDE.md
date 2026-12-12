@@ -1,8 +1,9 @@
 # CLAUDE.md: working on Lychee
 
-Lychee is a local-library music player for **Linux, Windows and macOS**, written in **Rust**, with a custom
-**Slint** UI in the "Flow" design. These notes are for agents picking the project up. Read them
-before changing code: they record decisions the owner made and pitfalls that already cost time.
+Lychee is a local-library music player for **Linux, Windows, macOS and Android**, written in **Rust**, with a
+custom **Slint** UI in the "Flow" design (a phone version of it on Android). These notes are for agents picking
+the project up. Read them before changing code: they record decisions the owner made and pitfalls that already
+cost time.
 
 ## What the owner wants
 
@@ -41,24 +42,29 @@ crates/
   lychee-lastfm    Last.fm client and background Scrobbler with an offline queue
   lychee-platform  MPRIS (Linux), SMTC (Windows), Now Playing (macOS, nowplaying.rs), `open()` for URLs and
                    folders, instance.rs (one running Lychee), tray/ (the tray icon: linux.rs picks xembed.rs or
-                   sni.rs, x11.rs; win.rs; macos.rs), wayland.rs (xdg-activation). The Windows and macOS
-                   backends are type-checked but have never been run here.
+                   sni.rs, x11.rs; win.rs; macos.rs), wayland.rs (xdg-activation), android.rs (JNI to
+                   packaging/android's Bridge.java: the media session, permissions, the folder picker). The
+                   Windows, macOS and Android backends are type-checked but have never been run here.
   lychee-tagger    tag editor engine: lossless read/write (file.rs), EasyTAG masks (mask.rs), clean-up
                    (process.rs), Session with pending edits, undo, saving (session.rs)
   lychee-lookup    MusicBrainz / Cover Art Archive / LRCLIB clients, album guessing and track matching
-  lychee           the app (bin). src/: main.rs (startup, CLI), app.rs (controller), editor.rs (tag
-                   editor page), mini.rs (mini player + XWayland helper), tray.rs (tray drop-down + the
-                   Linux `--tray` helper), models.rs (LazyModel), images.rs, palette.rs, lastfm.rs,
-                   settings.rs, eq.rs (equalizer presets and curve), screenshot.rs (headless renders)
+  lychee           the app: a library (lib.rs: startup, CLI, start_services/start_app, `run()`) with a thin
+                   desktop bin (main.rs); Android loads the library (android.rs: android_main, the
+                   lifecycle, logcat). src/: app.rs (controller), editor.rs (tag editor page), mini.rs (mini
+                   player + XWayland helper), tray.rs (tray drop-down + the Linux `--tray` helper), models.rs
+                   (LazyModel), images.rs, palette.rs, lastfm.rs, settings.rs, eq.rs (equalizer presets and
+                   curve), dialogs.rs (rfd file dialogs; none on Android), screenshot.rs (headless renders)
                    ui/: app.slint (window, routing, shortcuts), state.slint (AppState/Player/Actions),
                    editor-state.slint (Editor), tray.slint (TrayWindow), theme.slint, widgets.slint,
-                   icons.slint, views/*.slint
+                   icons.slint, views/*.slint; phone/ (the Android interface: phone.slint is its window,
+                   kit.slint the `Phone` global and shared pieces, library, player, sheets, search, settings)
 design/            HTML prototypes; the app implements direction D "Flow" and its compact mini player
 docs/              features.md (done/planned), architecture.md, tech-stack.md, screenshots/
 assets/            desktop file, icons; windows/lychee.ico + lychee.res (from packaging/windows/make-icon.py);
                    macos/lychee.icns (from packaging/macos/make-icns.py), macos/menu-bar.png (the menu-bar
                    template icon, rendered from menu-bar.svg with the command in its comment)
 packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, macos/build-dmg.sh + Info.plist,
+                   android/ (AndroidManifest.xml, java/, res/, make-icons.py, build-apk.sh, README.md),
                    release-notes.md, ci-report.sh (writes CI/release results to the status branches)
 ```
 
@@ -87,7 +93,19 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     that just create their output files, because `check` never links the C parts (SQLite, ring).
   - For the Apple targets, also set `SDKROOT` to any existing folder (so the cc crate doesn't look for
     `xcrun`) and `MACOSX_DEPLOYMENT_TARGET=11.0`. Nothing in the macOS build uses bindgen.
-  - Do this before releasing: Windows is only built by CI and the release, macOS only by the release.
+  - Do this before releasing: Windows is only built by CI and the release, macOS and Android only by the
+    release.
+- **Type-checking Android** works the same way, with the `aarch64-linux-android` target:
+  `cargo check -p lychee --target aarch64-linux-android --all-targets`.
+  - Slint's Android backend has a build script that compiles a Java helper, so it needs `JAVA_HOME`,
+    `ANDROID_HOME`, `ANDROID_JAR` and `ANDROID_D8_JAR`. For `check`, a stub `javac` that answers `-version`
+    (with a real-looking version) and creates its output is enough, plus empty `android.jar` and `d8.jar` files.
+  - `CC_`/`CXX_`/`AR_aarch64_linux_android` can be the same stub scripts as above.
+  - rust-skia downloads its prebuilt Skia for the target, so it needs the network the first time.
+- **Building the APK** needs a JDK 17, the Android SDK (platform 35, build-tools 35, an NDK r27 or later) and
+  `rustup target add aarch64-linux-android`; then `ANDROID_HOME=… packaging/android/build-apk.sh` (see
+  `packaging/android/README.md`). Without `ANDROID_KEYSTORE` it signs with a debug key, which can't update a
+  release install.
 - **Release profile:** fat LTO, one codegen unit, and `opt-level = "s"` for the `lychee` crate only. That
   crate is mostly UI code generated from `.slint`; the audio and decoding crates stay at full speed.
   This cut the binary from 53 to 44 MB.
@@ -244,6 +262,63 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
   - **Opening files:** Finder's "Open With" doesn't work, because winit 0.30 doesn't pass open-file
     events on. Drag and drop does work.
 
+- **Android** (`android.rs`, `lychee_platform::android`, `packaging/android`, `ui/phone/`; see
+  `docs/architecture.md`):
+  - **The phone interface** is compiled instead of `app.slint` when the target is Android, or with
+    `LYCHEE_PHONE_UI=1` (a separate `CARGO_TARGET_DIR`, e.g. `target/phone`, saves rebuilding the desktop one).
+    `build.rs` then sets `cfg(phone_ui)` for the Rust that only the phone has (`Phone.ready`, `phone:` scene steps).
+    - It exports the desktop's globals, so the controller drives it unchanged. Phone-only state lives in the
+      `Phone` global (`kit.slint`): the lit tab, Now Playing (`player-open`, `player-view`), bottom sheets
+      (`sheet`, `sheet-track`, `sheet-album`), dialogs, and the system bars' insets (`safe-*`, `keyboard`).
+    - Tabs go through `Actions.open-tab` (`Action::OpenTab`; `Page::Library` is the Library tab). Album grids use
+      `Phone.columns(width)` and report it with `Actions.set-grid-columns`, as on the desktop.
+    - **Pages exist only once `Phone.ready`** is set (after `set_app` in `lib.rs`). `init` handlers inside
+      `AppWindow::new()` run before the callbacks are wired, so a grid's column count reported from there was
+      lost and the grid kept the default five columns in tiles sized for two.
+    - Back (Android's `Key.Back`, U+F748, or Esc on a desktop) reaches the `keys` FocusScope: it closes the dialog,
+      the sheet, search, the lyrics/queue view, Now Playing, then goes back a page, and finally calls
+      `Actions.leave-app` (`Bridge.moveToBack`: Lychee keeps playing behind). TextInput ignores U+F700–F7FF, so
+      Back bubbles up even from a focused field.
+    - The playing marker (`PlayingBadge`, `PlayingBars { moving: false; }`) stands still: an animation redraws the
+      whole screen every frame, which costs battery all the while music plays.
+    - Lists and scroll views hide their scroll bars (`vertical-scrollbar-policy: always-off`), as on a phone.
+    - Phones are held upright (`MainActivity` locks portrait below 600 dp); tablets turn, and wide layouts cap
+      their content (`max-width`, centring padding) rather than stretching buttons across the screen.
+  - **The process:** android-activity calls `android_main` on a thread of its own, which is Lychee's UI thread.
+    - Out of sight (`MainEvent::Pause`) dispatches `Action::Background(true)`: the session is saved at once,
+      because Android may end the process later without asking, and the tick slows from 50 ms to 250 ms while
+      playing, or 1 s when paused. Java's callbacks wake the loop straight away (`set_waker`).
+    - Slint's platform can be set only once per process. When the Activity is destroyed (swiped away from
+      Recents), `android_main` returns after `App::shutdown`, and `MainActivity.onDestroy` releases the media
+      session and kills the process, so the next launch starts afresh and restores the session.
+    - The phone plays at full scale (`settings.volume = 1.0`): the volume keys set Android's media volume.
+  - **Java** (`packaging/android/java`, framework APIs only: no AndroidX, Gradle or Kotlin; compiled with
+    `-source 8` against `android.jar`). Rust calls `Bridge`'s static methods through the raw JNI table
+    (`jni-sys`); they post to Android's main thread and return at once. Java calls back through two native
+    methods registered by `lychee_platform::android::init`: media actions (codes in `Bridge.java`) and events
+    (music access, the picked folder, All files access). Keep the codes and signatures in step on both sides.
+  - **The notification** (`Media.java`): a `MediaSession` plus a `Notification.MediaStyle` notification,
+    colourised with the cover's accent (`MediaControls::set_accent`), with previous, play/pause, next and a heart
+    (`set_liked`, `MediaAction::ToggleLike`; Android 13+ shows the session's custom actions instead).
+    - A restored song doesn't post a notification until it's played (`played`): opening Lychee mustn't leave a
+      notification behind.
+    - While playing, `PlaybackService` is a `mediaPlayback` foreground service and a partial wake lock is held.
+      Paused, it leaves the foreground (`STOP_FOREGROUND_DETACH`), so the notification can be swiped away
+      (`MediaButtons` gets the delete intent and stops the service).
+    - Android 12+ can refuse to start a foreground service from the background; that's caught and the music
+      plays on.
+    - Audio focus: a loss pauses, a transient loss pauses and resumes on gain. `ACTION_AUDIO_BECOMING_NOISY`
+      (headphones unplugged) pauses.
+  - **Files and permissions:** settings, the database and the artwork cache live in the app's internal storage
+    (`Paths::in_folder`). `READ_MEDIA_AUDIO` (`READ_EXTERNAL_STORAGE` up to Android 12) only lets an app read
+    audio files, so cover images and `.lrc` files next to the songs need "All files access"
+    (`MANAGE_EXTERNAL_STORAGE`), which Settings → Library offers ("Cover images and lyrics files").
+    - The scanner reads paths, so the system folder picker's tree URI is mapped back to one
+      (`MainActivity.folderPath`); folders from cloud providers can't be added (`Action::FolderNotReadable`).
+  - **Edge to edge:** the window draws under the status and navigation bars. Slint's Java helper reports the
+    safe area (system bars and cutout) and the keyboard; pages pad themselves with `Phone.top`/`Phone.bottom`.
+    `Bridge.setLightSystemBars` keeps the status bar icons readable when Lychee's theme differs from the system's.
+  - Logs go to logcat: `adb logcat -s lychee` (`RUST_LOG` doesn't reach an app; the filter is `log_filter()`).
 - **Playlists.**
   - The sidebar order is stored (`playlists.position`, schema v5); new playlists go to the top.
   - Rows are reordered by dragging anywhere on them (the owner didn't want grip handles): playlist songs,
@@ -332,6 +407,9 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     constant together. Album tiles, whose width follows the window, use the 320 px thumbnail as it is.
   - `Player.now.small-cover` is the now-playing cover at the size this window's player bar, mini player or
     drop-down draws it (`for_players` passes the size); `cover` is the side panel's.
+  - The phone interface draws the same models at its own sizes, so `images.rs` has a second table for
+    `cfg(phone_ui)` (Skia samples without mipmaps too). Its sheets show an album page's cover through
+    `AppState.album.small-cover` (`Size::SHEET`), not the 300 px header.
   - A window only knows its scale factor once it's up. The main app compares it on every tick
     (`ImageCache::set_scale`, then `rescale_covers`). The Linux helpers' windows have a `scale-factor` property
     (`1px / 1phx`) whose `changed` handler scales the cover again: the first state line can arrive before the
@@ -377,6 +455,12 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     the window in the nested mutter (see Testing).
 - `PillButton.other-text` reserves room for a second label (Play/Pause), so switching labels doesn't
   shift the buttons beside it.
+- **`init` handlers run inside the component's `new()`**, before Rust has wired any callbacks or set any
+  property. A callback invoked from `init` there does nothing. Gate such elements behind a flag Rust sets
+  afterwards (`Phone.ready`).
+- `alignment: start` (or `center`) in a layout gives every child its *preferred* size; it doesn't stretch them.
+  To let buttons grow up to a limit, leave the default stretch and give them a `max-width` (the leftover space
+  then goes at the end), or compute the padding (`Math.max(Phone.side, (root.width - 520px) / 2)`).
 
 ## Testing and checking your work
 
@@ -408,6 +492,15 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
     `LYCHEE_SCREENSHOT_MINI=mini.png`, and `LYCHEE_SCREENSHOT_MINI_CLICKS="x,y;x,y"`.
   - Scenes that play music use the real audio device. Set `muted = true` in the `LYCHEE_HOME` profile's
     `config.toml` first, or the owner hears it.
+  - **The phone interface:** build with `LYCHEE_PHONE_UI=1 CARGO_TARGET_DIR=target/phone cargo build -p lychee` and
+    run `target/phone/debug/lychee` with the same variables. A phone-sized shot:
+    `LYCHEE_SCREENSHOT_SIZE=824x1830 LYCHEE_SCREENSHOT_SCALE=2 LYCHEE_SCREENSHOT_INSETS=32,24` (a 412 × 915 dp
+    screen at 2×, with a 32 px status bar and a 24 px gesture bar faked through `Phone.fake-top/-bottom`).
+    - `phone:` scene steps: `phone:player` (Now Playing; `phone:player=lyrics` or `=queue`), `phone:tab=songs`,
+      `phone:sheet=track:N` (the Nth song of the open album, or of the song list), `phone:sheet=album` (the open
+      album or the first in the grid), `phone:sheet=now`, `phone:sheet=add` (add the playing song to a playlist),
+      `phone:dialog=new-playlist`, `phone:access` (the welcome screen asking for music access; `=0` hides it).
+    - `LYCHEE_SCREENSHOT_CLICK`/`HOVER`/`DRAG` take *logical* coordinates (dp), not the image's pixels.
   - The software renderer can't show FemtoVG issues (layers and blur), rounded clipping, or compositor
     behaviour.
 - **Real compositor tests without touching the owner's desktop.** Run a nested headless mutter:
@@ -498,7 +591,11 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
    - on Ubuntu 22.04 (glibc 2.35): the `.deb`, `.rpm` and `.tar.xz` with `install.sh`;
    - on Windows: the Inno Setup installer and a portable zip;
    - on macOS: both architectures, joined into a universal `Lychee.app` in `Lychee-X.Y.Z-macos.dmg`
-     (`packaging/macos/build-dmg.sh`).
+     (`packaging/macos/build-dmg.sh`);
+   - on Ubuntu: `Lychee-X.Y.Z-android.apk` (`packaging/android/build-apk.sh`, 64-bit ARM), signed with the
+     release key from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+     `ANDROID_KEY_PASSWORD` secrets. Without them the job fails on purpose: an APK signed with any other key
+     could never be updated by the next one.
 
    It publishes them with `SHA256SUMS.txt` as a GitHub release and reports to `status/release`.
 4. Packaging notes:
@@ -513,11 +610,15 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
      same version (11.0). The bundle id is `io.github.noffee25.lychee`.
    - macOS icons sit on a rounded tile, or recent macOS shows them in a grey square:
      `packaging/macos/make-icns.py` composes it from the logo.
+   - Android: the version code is `major * 10000 + minor * 100 + patch` (Android refuses an update with a lower
+     one). The NDK is pinned in `release.yml` (`NDK_VERSION`); minSdk 26 (Android 8, for AAudio) and targetSdk 35
+     are set in `build-apk.sh`. Shared libraries are linked for 16 KB pages. Never lose or replace the release
+     keystore: people would have to uninstall Lychee (and lose its library) to install the next version.
    - `hdiutil create` sometimes fails on GitHub's macOS runners ("Resource busy"); re-run the job. "No space
      left on device" is a different failure: hdiutil gives an image the source folder's file system (APFS on
      the runners), and such images can come out too small. That stopped the first 0.1.2 build, so
      `build-dmg.sh` asks for HFS+ (`-fs HFS+`).
-5. If a job fails, nothing is published: Publish needs all three builds.
+5. If a job fails, nothing is published: Publish needs all four builds.
    - If the cause is outside the code (a runner's network, for example), the owner can click *Re-run
      failed jobs*.
    - Or delete the tag (`git push origin :refs/tags/vX.Y.Z`), tag the fixed commit and push the tag again.
@@ -525,7 +626,8 @@ packaging/         linux/install.sh + build-packages.sh, windows/lychee.iss, mac
 ## Dependencies
 
 The owner asked for a lean dependency tree that loses no features. The Linux build compiles about
-457 crates (it was 512); `Cargo.lock` also lists crates for platforms we don't build (Android, web). Decisions so far:
+457 crates (it was 512); `Cargo.lock` also lists crates for other platforms (Android's Slint backend and Skia,
+web). Decisions so far:
 - **Removed:**
   - Slint's `image-default-formats` (it pulled in an AV1 *encoder* and EXR); the `image` crate keeps
     jpeg/png/webp/gif/bmp/tiff.
@@ -549,6 +651,9 @@ The owner asked for a lean dependency tree that loses no features. The Linux bui
   - the rustls/ring TLS stack.
 - **macOS:** the `objc2-*` framework crates are used with default features off, because their defaults
   pull in all of AVFoundation. They're the same objc2 0.6 generation Slint, cpal and rfd use.
+- **Android:** Slint's `backend-android-activity-06` (Skia) replaces winit/FemtoVG there, and `rfd` isn't built.
+  The JNI calls use `jni-sys` and `ndk-context`, which the `ndk` crate already brings (the `jni` crate wasn't
+  needed). The Java side uses framework APIs only, so there's no AndroidX or Gradle.
 - Check new dependencies with `cargo tree -p lychee --target x86_64-unknown-linux-gnu -e normal,build`
   (or `--target aarch64-apple-darwin`).
   `cargo tree -d` finds duplicate versions, and `--prune <crate>` shows what a dependency costs.
@@ -564,5 +669,8 @@ Done and planned work is tracked in `docs/features.md`. Notable gaps:
   conversion, stripping tags.
 - The tray icon was tested in a nested GNOME Shell only (XEmbed and the StatusNotifierItem fallback). KDE and
   other panels, Windows and macOS haven't seen it yet.
+- Android: the Rust side type-checks for `aarch64-linux-android` and the phone interface has been checked in
+  headless screenshots (phone and tablet sizes, dark and light). Gaps: no tag editor on the phone, no Android
+  Auto (it needs a media browser service), no dragging to reorder the queue, 64-bit ARM only in releases.
 - Also planned: AcoustID fingerprints and live folder watching. Volume levelling could later write its
   measurements into files' ReplayGain tags from the tag editor.

@@ -28,17 +28,20 @@ crates/
 ├─ lychee-lastfm     Last.fm client (auth, now playing, scrobble, love) and a background Scrobbler
 │                    with a persistent offline queue
 ├─ lychee-platform   MediaControls: MPRIS (mpris-server) on Linux, SMTC (windows crate) on Windows,
-│                    Now Playing (objc2-media-player, on the main thread) on macOS; the tray icon
-│                    (XEmbed / StatusNotifierItem, Shell_NotifyIconW, NSStatusItem); one instance
+│                    Now Playing (objc2-media-player, on the main thread) on macOS, a media session
+│                    (Java, through JNI) on Android; the tray icon (XEmbed / StatusNotifierItem,
+│                    Shell_NotifyIconW, NSStatusItem); one instance
 ├─ lychee-tagger     Tag editor engine: read/write with lofty (lossless split/merge), EasyTAG masks,
 │                    text clean-up, a Session with pending changes, multi-selection and undo
 ├─ lychee-lookup     MusicBrainz (rate-limited), Cover Art Archive and LRCLIB clients; album
 │                    detection from tags and folder names; candidate scoring and track matching
-└─ lychee            The app: Slint UI (ui/*.slint), controller, settings, image cache, mini player,
-                     tray drop-down (tray.rs), tag editor page (editor.rs)
+└─ lychee            The app, a library (lib.rs) with a thin desktop binary (main.rs): Slint UI
+                     (ui/*.slint, and ui/phone/ on Android), controller, settings, image cache, mini
+                     player, tray drop-down (tray.rs), tag editor page (editor.rs), Android entry (android.rs)
 ```
 
-Only `lychee` depends on Slint, and only `lychee-platform` has OS-specific code. Everything else is plain,
+Only `lychee` depends on Slint, and only `lychee-platform` has OS-specific code (besides the app's Android
+entry point). Everything else is plain,
 testable Rust: `cargo test --workspace` runs 147 tests. They include an end-to-end scan of a temporary
 music folder and tag round trips through seven container formats.
 
@@ -67,7 +70,8 @@ music folder and tag round trips through seven container formats.
   a cover that's always drawn at one size (rows, headers, the player bar) to that size in physical pixels, for
   the main window's scale factor. When that changes, the views are rebuilt. Album tiles, whose width follows the
   window, get the thumbnail. The player bar, mini player and drop-down each get the now-playing cover at their
-  own size (`Player.now.small-cover`), and the Linux helpers scale the thumbnail themselves.
+  own size (`Player.now.small-cover`), and the Linux helpers scale the thumbnail themselves. The phone interface
+  has its own table of sizes (`cfg(phone_ui)`).
 - **Engine tokens.** Each loaded or pre-loaded track gets a token. The engine reports `Loaded`, `Started`
   (audible, which is how gapless hand-overs are detected), `Ended` and `Error` per token, and exposes the
   audible position through atomics.
@@ -174,6 +178,55 @@ drop-down and lands on the icon closes it rather than opening it again (a 350 ms
   Wayland one is remembered as soon as the window exists: a hidden Wayland window is destroyed, and asking only
   then made the expand button drop its token.
 
+## Android
+
+The Android app is the same program: `crates/lychee` is a library, which the desktop binary runs (`lychee::run`)
+and Android loads as `liblychee.so`. `start_services` and `start_app` (`lib.rs`) set up the library, engine,
+Last.fm, media controls and the controller on both. Only the window differs.
+
+```
+ MainActivity (NativeActivity, Java) ── loads ──► liblychee.so: android_main (android.rs), Lychee's UI thread
+   │  permissions, folder picker,                    │  Slint (android-activity backend, Skia) ─► ui/phone/phone.slint
+   │  system bars, Back                              │  the desktop's App, Dispatcher, Engine, Library, Scrobbler
+   ▼                                                 ▼
+ Bridge.java ◄──── JNI (lychee_platform::android) ────► MediaControls backend, Event channel + waker
+   │
+   ▼
+ Media.java: MediaSession, MediaStyle notification, PlaybackService (foreground), audio focus, noisy, wake lock
+```
+
+- **The phone interface.** `build.rs` compiles `ui/phone/phone.slint` instead of `ui/app.slint` for Android (or
+  anywhere with `LYCHEE_PHONE_UI=1`, for headless screenshots) and sets `cfg(phone_ui)`. The phone window has
+  the desktop's globals (`AppState`, `Player`, `Actions`, `Theme`), so the controller drives it unchanged; the
+  `Phone` global holds what only the phone has (the tab, Now Playing, sheets and dialogs, the system bars' insets).
+  Pages appear once Rust sets `Phone.ready`: `init` handlers run inside `AppWindow::new()`, before the
+  callbacks are wired, and a page's grid column count reported then went nowhere.
+- **The Java side** (`packaging/android/java`). Rust calls `Bridge`'s static methods through the raw JNI
+  function table (`jni-sys`, already in the tree through the `ndk` crate); they hand the work to Android's main
+  thread and return at once. Java reports back through two native methods registered at start-up: media
+  actions go into the `MediaAction` channel like MPRIS's, other events (music access, the picked folder, All
+  files access) into their own, and a waker asks Lychee's thread to drain them straight away
+  (`slint::invoke_from_event_loop`).
+- **Playback in the background.** `Media` publishes the song, cover, state and position to a `MediaSession`
+  (lock screen, Quick Settings, Bluetooth, headsets, watches) and builds the MediaStyle notification, coloured
+  with the cover's accent, with a heart (`MediaAction::ToggleLike`). While music plays, `PlaybackService` runs
+  as a media playback foreground service and a partial wake lock is held, so Android stops neither the process
+  nor the CPU; paused, it leaves the foreground and the notification can be swiped away. Audio focus pauses for
+  calls and other apps (and resumes after a transient loss), and "audio becoming noisy" pauses when headphones
+  are unplugged.
+- **The lifecycle.** Back on the first page moves the task behind rather than finishing it. Going out of sight
+  saves the session (Android may end the process without warning) and slows the controller's tick from 50 ms to
+  250 ms while playing, or 1 s when paused; Java's callbacks wake it at once either way. When the Activity is
+  destroyed (swiped away from Recents), `android_main` returns after `App::shutdown`, and `MainActivity` ends the
+  process: Slint's platform can be set up only once per process, so every launch starts afresh and restores the
+  session.
+- **Files.** Settings, the database and the artwork cache live in the app's internal storage
+  (`Paths::in_folder`). The scanner reads paths, so the system folder picker's tree URI is turned back into one
+  (`/storage/emulated/0/…` or the volume's path). Android's media permission lets an app read audio files only;
+  cover images and `.lrc` files next to the songs need "All files access", which Settings offers (embedded
+  covers and lyrics work without it).
+- **Volume** is the system's: the phone build plays at full scale and the volume keys set the media volume.
+
 ## Extension points
 
 | To add… | Implement / touch |
@@ -186,6 +239,7 @@ drop-down and lands on the icon closes it rather than opening it again (a 350 ms
 | A metadata source (Discogs, AcoustID) | a sibling of `musicbrainz.rs` producing `Release`s; `matching` scores any source |
 | A tag editor tool | a `Session` method (one undo step through `Session::edit`) and a scanner mode |
 | OS integration (another OS's media controls) | a backend in `lychee-platform` |
+| Something Android can only do in Java | a static method in `Bridge.java`, called from `lychee_platform::android` |
 | A new page or panel | a `.slint` view, a `Page` variant and a `refresh_page` arm |
 | A command | `palette::Command` + `App::run_command` (it then appears in Ctrl+K) |
 
@@ -212,6 +266,8 @@ instead of fading.
 | Scrobble queue | `~/.local/share/lychee/scrobbles.json` | survives restarts while offline |
 | Artwork | `~/.cache/lychee/artwork/` | 320 px and 720 px JPEGs per distinct image (MD5 of the bytes) |
 
+On Android all of it is in the app's internal storage (`files/`).
+
 ## Testing
 
 - **Core:** queue rules (shuffle keeps the current track, user-queued tracks stay put, repeat modes, moves).
@@ -226,4 +282,5 @@ instead of fading.
 - **Lookup:** MusicBrainz JSON parsing, folder-name guesses, duration/title matching and scoring, LRCLIB
   hit selection (offline fixtures). `examples/lookup.rs` runs a live search.
 - **Platform:** `examples/mpris_check.rs` registers the MPRIS service for a quick check with `playerctl`.
-- **UI:** headless screenshots (`LYCHEE_SCREENSHOT`, see `crates/lychee/src/screenshot.rs`).
+- **UI:** headless screenshots (`LYCHEE_SCREENSHOT`, see `crates/lychee/src/screenshot.rs`), of the phone
+  interface too (`LYCHEE_PHONE_UI=1`, with `phone:` scene steps).
