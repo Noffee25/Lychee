@@ -146,9 +146,19 @@ impl Library {
         let known: HashMap<&Path, (i64, u64)> = existing.iter().map(|(_, p, m, s)| (p.as_path(), (*m, *s))).collect();
         let found_paths: HashSet<&Path> = found.iter().map(|(p, _, _)| p.as_path()).collect();
         let removed: Vec<TrackId> = existing.iter().filter(|(_, p, _, _)| !found_paths.contains(p.as_path())).map(|(id, ..)| *id).collect();
+        // Unchanged files aren't read again, except songs without artwork whose folder has an image
+        // now: one added since, or one Lychee couldn't see before (Android's "All files access").
+        let bare: HashSet<PathBuf> = self.db.lock().paths_without_artwork()?.into_iter().collect();
+        let mut has_image: HashMap<PathBuf, bool> = HashMap::new();
         let to_read: Vec<&PathBuf> = found
             .iter()
-            .filter(|(p, m, s)| known.get(p.as_path()) != Some(&(*m, *s)))
+            .filter(|(p, m, s)| {
+                known.get(p.as_path()) != Some(&(*m, *s))
+                    || (bare.contains(p)
+                        && p.parent().is_some_and(|dir| {
+                            *has_image.entry(dir.to_path_buf()).or_insert_with(|| folder_image(dir).is_some())
+                        }))
+            })
             .map(|(p, _, _)| p)
             .collect();
 

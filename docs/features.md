@@ -48,7 +48,8 @@ custom UI (the "Flow" design, see `design/`). Features are grouped by milestone.
 
 ### Library
 - [x] Add and remove music folders; parallel first scan; fast incremental rescans (only changed files are read)
-- [x] Rescan on startup and on demand
+- [x] Rescan on startup and on demand; a cover image added to an album's folder later is picked up by the next
+  rescan
 - [ ] Live file watching
 - [x] Tags: title, artist, album, album artist, track and disc number, year, genres (several per song), composer
 - [x] Technical info: duration, codec, bitrate, sample rate, bit depth, channels, file size

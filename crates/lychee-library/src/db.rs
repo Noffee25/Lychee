@@ -206,6 +206,13 @@ impl Db {
         rows.collect()
     }
 
+    /// Library songs without artwork: no picture of their own, and no folder image when they were read.
+    pub fn paths_without_artwork(&self) -> rusqlite::Result<Vec<PathBuf>> {
+        let mut stmt = self.conn.prepare("SELECT path FROM tracks WHERE in_library = 1 AND artwork IS NULL")?;
+        let rows = stmt.query_map([], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
+        rows.collect()
+    }
+
     /// Insert or update tracks by path. User data (likes, plays, date added) is preserved.
     pub fn upsert_tracks(&mut self, records: &[TrackRecord], in_library: bool) -> rusqlite::Result<Vec<TrackId>> {
         let tx = self.conn.transaction()?;

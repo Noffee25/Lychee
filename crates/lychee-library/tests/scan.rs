@@ -84,6 +84,28 @@ fn scans_rescans_and_keeps_user_data() {
 }
 
 #[test]
+fn a_cover_that_appears_later_is_picked_up() {
+    let root = tempfile::tempdir().unwrap();
+    let music = root.path().join("Music");
+    let album = music.join("Bare Album");
+    std::fs::create_dir_all(&album).unwrap();
+    write_wav(&album.join("01 One.wav"), 0.2);
+    write_wav(&album.join("02 Two.wav"), 0.2);
+    let lib = Library::open(&root.path().join("data"), &root.path().join("cache")).unwrap();
+    lib.add_folder(&music).unwrap();
+    lib.scan(&|_| {}).unwrap();
+    assert!(lib.index().albums(AlbumSort::Title)[0].artwork.is_none());
+    assert_eq!(lib.scan(&|_| {}).unwrap().added_or_updated, 0, "nothing changed, nothing is read");
+
+    // A cover is added (or becomes readable, as with Android's "All files access"): the songs
+    // beside it are read again, once.
+    image::RgbImage::from_pixel(32, 32, image::Rgb([40, 90, 200])).save(album.join("cover.png")).unwrap();
+    assert_eq!(lib.scan(&|_| {}).unwrap().added_or_updated, 2);
+    assert!(lib.index().albums(AlbumSort::Title)[0].artwork.is_some());
+    assert_eq!(lib.scan(&|_| {}).unwrap().added_or_updated, 0);
+}
+
+#[test]
 fn edited_and_renamed_files_keep_their_identity() {
     use lofty::config::WriteOptions;
     use lofty::file::TaggedFileExt;
